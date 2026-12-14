@@ -13,6 +13,7 @@ def main(argv: list[str] | None = None) -> int:
     ing = sub.add_parser("ingest", help="Bulk/incremental ingest")
     ing.add_argument("--limit-pages", type=int, default=None, help="smoke run: stop after N pages")
     ing.add_argument("--page-size", type=int, default=config.PAGE_SIZE)
+    ing.add_argument("--full", action="store_true", help="force a new bulk batch")
     sub.add_parser("audit", help="Coordinate audit")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -21,10 +22,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "ingest":
         from crash_geocoder import ingest
 
-        if args.limit_pages is None and ingest.has_completed_batch():
-            print("incremental not implemented yet (Step 4)")
-            return 1
-        ingest.bulk_crashes(page_size=args.page_size, limit_pages=args.limit_pages)
+        kw = {"page_size": args.page_size, "limit_pages": args.limit_pages}
+        if args.full or not ingest.has_completed_batch():
+            ingest.bulk_crashes(**kw)
+        else:
+            ingest.incremental_crashes(**kw)
         return 0
     print(f"{args.command}: not implemented yet", file=sys.stderr)
     return 1

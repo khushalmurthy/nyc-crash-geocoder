@@ -1,5 +1,6 @@
 """DuckDB access to raw Parquet: `crashes_raw` (all rows) and `crashes` (typed, deduped)."""
 
+import json
 from pathlib import Path
 
 import duckdb
@@ -25,9 +26,23 @@ def _typed_select() -> str:
     return ", ".join(parts)
 
 
+def _live_batches(root: Path) -> list[Path]:
+    """Latest completed bulk batch plus completed incrementals newer than it (mode from checkpoint)."""
+    done = sorted(p.parent for p in Path(root).glob("crashes/batch=*/_SUCCESS"))
+
+    def mode(b: Path) -> str:
+        ck = b / "_checkpoint.json"
+        return json.loads(ck.read_text()).get("mode", "bulk") if ck.exists() else "bulk"
+
+    bulks = [b for b in done if mode(b) == "bulk"]
+    if not bulks:
+        return []
+    return [b for b in done if b.name >= bulks[-1].name and (b == bulks[-1] or mode(b) != "bulk")]
+
+
 def connect(root: Path = config.RAW_DIR) -> duckdb.DuckDBPyConnection:
     con = duckdb.connect()
-    batches = sorted(p.parent for p in Path(root).glob("crashes/batch=*/_SUCCESS"))
+    batches = _live_batches(root)
     if batches:
         globs = ", ".join("'" + str(b / "year=*" / "*.parquet").replace("'", "''") + "'"
                           for b in batches)

@@ -53,3 +53,13 @@ Docs were read via a summarizing fetch tool, so quotes are as relayed; re-check 
 ## C. Schema (from `/api/views/{id}.json`, see `src/crash_geocoder/schema.py`)
 - Crashes: 29 columns, `collision_id` text, `crash_date` calendar_date, `latitude`/`longitude` number, `location` location, `vehicle_type_code1`, `vehicle_type_code2`, `vehicle_type_code_3..5` text. Matches expectation. `:id`/`:updated_at` are not in metadata `columns`; they are system fields.
 - Centerline: 64 columns, `the_geom` multiline, `physicalid` number, `full_street_name` text, `boroughcode` text.
+
+## D. Decision: incremental strategy
+
+Incremental ingest re-pulls `crash_date >= (max stored crash_date - LOOKBACK_DAYS)` (default 30) and dedupes on `collision_id` (newest `:updated_at`, then newest batch, wins in the `crashes` view). It does NOT filter on `:updated_at`.
+
+Reasoning: the Socrata system-fields doc (https://dev.socrata.com/docs/system-fields.html) implies `:updated_at` only reflects real row edits when the publisher uses DataSync or the Producer API, and a full replace re-stamps every row. Empirically (section B), `min(:updated_at)` across all rows of h9gi-nx95 is 2026-10-29T17:38:26.872Z although crash dates go back to 2012, so a full replace happened. An `:updated_at` filter would therefore be unreliable (it could return everything). The max `:updated_at` of each pull is still recorded in the manifest for monitoring.
+
+A `--full` refresh supersedes earlier batches, so rows deleted upstream drop out of `crashes`.
+
+Known limitation: edits to crashes older than the lookback window are missed until a `--full` refresh. Recommend a periodic full refresh (for example monthly) with `python -m crash_geocoder ingest --full`.

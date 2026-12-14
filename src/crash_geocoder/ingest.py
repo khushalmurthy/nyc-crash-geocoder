@@ -1,16 +1,16 @@
-"""Bulk (and later incremental) ingest to raw Parquet. Raw values are stored as strings."""
+"""Bulk and incremental ingest to raw Parquet. Raw values are stored as strings."""
 
 import json
 import logging
 import os
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from crash_geocoder import config, schema
+from crash_geocoder import config, db, schema
 from crash_geocoder.socrata import SocrataClient
 
 log = logging.getLogger(__name__)
@@ -59,11 +59,12 @@ def has_completed_batch(raw_dir: Path = config.RAW_DIR) -> bool:
     return any(raw_dir.glob("crashes/batch=*/_SUCCESS"))
 
 
-def _unfinished_batch(root: Path, partial: bool) -> Path | None:
+def _unfinished_batch(root: Path, partial: bool, mode: str) -> Path | None:
     for d in sorted(root.glob("batch=*")):
         ck_file = d / "_checkpoint.json"
         if ck_file.exists() and not (d / "_SUCCESS").exists() and not (d / "_PARTIAL").exists() \
-                and json.loads(ck_file.read_text()).get("partial") == partial:
+                and json.loads(ck_file.read_text()).get("partial") == partial \
+                and json.loads(ck_file.read_text()).get("mode", "bulk") == mode:
             return d
     return None
 
@@ -84,24 +85,28 @@ def write_page(batch_dir: Path, page: int, rows: list[dict], batch_ts: str) -> N
         os.replace(tmp, final)
 
 
-def bulk_crashes(client: SocrataClient | None = None, raw_dir: Path = config.RAW_DIR,
-                 page_size: int = config.PAGE_SIZE, limit_pages: int | None = None) -> dict:
-    client = client or SocrataClient()
+def _pull_batch(mode: str, client: SocrataClient, raw_dir: Path, page_size: int,
+                limit_pages: int | None, where: str | None = None,
+                extra: dict | None = None) -> dict:
+    """Shared batch writer: checkpoint/resume, count assertion, manifest, markers."""
     partial = limit_pages is not None
     root = raw_dir / "crashes"
     root.mkdir(parents=True, exist_ok=True)
 
-    batch_dir = _unfinished_batch(root, partial)
+    batch_dir = _unfinished_batch(root, partial, mode)
     if batch_dir:
         ck = json.loads((batch_dir / "_checkpoint.json").read_text())
+        where = ck.get("where")  # resume with the original filter, not a recomputed one
         log.info("resuming %s at page %d (%d rows)", batch_dir.name, ck["page"], ck["rows"])
     else:
         pull_ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         batch_dir = root / f"batch={pull_ts}"
         batch_dir.mkdir(parents=True)
-        live = int(client.query(config.CRASHES_ID, "SELECT count(*) AS n")[0]["n"])
+        count_q = "SELECT count(*) AS n" + (f" WHERE {where}" if where else "")
+        live = int(client.query(config.CRASHES_ID, count_q)[0]["n"])
         log.info("live count at start: %d", live)
-        ck = {"pull_ts": pull_ts, "partial": partial, "live_count_at_start": live,
+        ck = {"pull_ts": pull_ts, "mode": mode, "partial": partial, "where": where,
+              "extra": extra or {}, "live_count_at_start": live,
               "last_id": None, "page": 0, "rows": 0, "max_updated_at": None,
               "max_crash_date": None, "duration_s": 0.0}
         _write_json(batch_dir / "_checkpoint.json", ck)
@@ -110,8 +115,8 @@ def bulk_crashes(client: SocrataClient | None = None, raw_dir: Path = config.RAW
     t0 = time.monotonic()
     start_page = ck["page"]
     for rows, last_id in client.iter_pages(
-            config.CRASHES_ID, SELECT, page_size=page_size, start_after_id=ck["last_id"],
-            id_field="socrata_id"):
+            config.CRASHES_ID, SELECT, where=where, page_size=page_size,
+            start_after_id=ck["last_id"], id_field="socrata_id"):
         ck["page"] += 1
         write_page(batch_dir, ck["page"], rows, pull_ts)
         ck["rows"] += len(rows)
@@ -131,7 +136,8 @@ def bulk_crashes(client: SocrataClient | None = None, raw_dir: Path = config.RAW
         if ck["rows"] < live or ck["rows"] - live > COUNT_TOLERANCE:
             raise RuntimeError(f"row count mismatch: stored {ck['rows']} vs live {live} at start")
     record = {
-        "pull_ts": pull_ts, "dataset": config.CRASHES_ID, "mode": "bulk", "rows": ck["rows"],
+        "pull_ts": pull_ts, "dataset": config.CRASHES_ID, "mode": mode, "rows": ck["rows"],
+        **ck.get("extra", {}),
         "live_count_at_start": ck["live_count_at_start"], "max_updated_at": ck["max_updated_at"],
         "max_crash_date": ck["max_crash_date"], "api": client.api_used, "pages": ck["page"],
         "duration_s": round(ck["duration_s"], 1),
@@ -145,3 +151,28 @@ def bulk_crashes(client: SocrataClient | None = None, raw_dir: Path = config.RAW
     (batch_dir / ("_PARTIAL" if partial else "_SUCCESS")).write_text(pull_ts)
     log.info("done: %s", record)
     return record
+
+
+def bulk_crashes(client: SocrataClient | None = None, raw_dir: Path = config.RAW_DIR,
+                 page_size: int = config.PAGE_SIZE, limit_pages: int | None = None) -> dict:
+    return _pull_batch("bulk", client or SocrataClient(), raw_dir, page_size, limit_pages)
+
+
+def incremental_crashes(client: SocrataClient | None = None, raw_dir: Path = config.RAW_DIR,
+                        page_size: int = config.PAGE_SIZE, limit_pages: int | None = None,
+                        lookback_days: int = config.LOOKBACK_DAYS) -> dict:
+    """Re-pull rows with crash_date >= (max stored crash_date - lookback_days)."""
+    client = client or SocrataClient()
+    where = extra = None
+    if not _unfinished_batch(raw_dir / "crashes", limit_pages is not None, "incremental"):
+        if not has_completed_batch(raw_dir):
+            raise RuntimeError("no completed batch in data/raw; run a bulk ingest first (--full)")
+        con = db.connect(raw_dir)
+        max_date = con.execute("select max(crash_date) from crashes").fetchone()[0]
+        con.close()
+        if max_date is None:
+            raise RuntimeError("completed batches have no parseable crash_date")
+        cutoff = (max_date - timedelta(days=lookback_days)).isoformat()
+        where = f"crash_date >= '{cutoff}T00:00:00.000'"
+        extra = {"lookback_from": cutoff, "lookback_days": lookback_days}
+    return _pull_batch("incremental", client, raw_dir, page_size, limit_pages, where, extra)
