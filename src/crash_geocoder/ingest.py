@@ -3,12 +3,16 @@
 import json
 import logging
 import os
+import tempfile
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import geopandas as gpd
+import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
+from shapely.geometry import shape
 
 from crash_geocoder import config, db, schema
 from crash_geocoder.socrata import SocrataClient
@@ -176,3 +180,78 @@ def incremental_crashes(client: SocrataClient | None = None, raw_dir: Path = con
         where = f"crash_date >= '{cutoff}T00:00:00.000'"
         extra = {"lookback_from": cutoff, "lookback_days": lookback_days}
     return _pull_batch("incremental", client, raw_dir, page_size, limit_pages, where, extra)
+
+
+# -- centerline snapshot ------------------------------------------------------------------
+CL_FIELDS = [n for n, _ in schema.CENTERLINE_COLUMNS if n != "the_geom"]
+CL_SELECT = ", ".join([":id AS socrata_id", "the_geom", *CL_FIELDS])
+CL_COLS = ["socrata_id", *CL_FIELDS]
+CL_COUNT_TOLERANCE = 0
+
+
+def parse_geometry(value):
+    """GeoJSON dict (or JSON string) -> shapely geometry in lon/lat; None if null/unparseable."""
+    if value is None:
+        return None
+    try:
+        if isinstance(value, str):
+            value = json.loads(value)
+        geom = shape(value)
+        return None if geom.is_empty else geom
+    except Exception:  # noqa: BLE001 - any garbled geometry becomes null, counted by caller
+        return None
+
+
+def _centerline_frame(rows: list[dict]) -> gpd.GeoDataFrame:
+    data = {c: [_str(r.get(c)) for r in rows] for c in CL_COLS}
+    geoms = [parse_geometry(r.get("the_geom")) for r in rows]
+    return gpd.GeoDataFrame(data, geometry=gpd.GeoSeries(geoms, crs="EPSG:4326"))
+
+
+def centerline_snapshot(client: SocrataClient | None = None, raw_dir: Path = config.RAW_DIR,
+                        page_size: int = config.PAGE_SIZE) -> dict:
+    client = client or SocrataClient()
+    root = raw_dir / "centerline"
+    root.mkdir(parents=True, exist_ok=True)
+    live = int(client.query(config.CENTERLINE_ID, "SELECT count(*) AS n")[0]["n"])
+    log.info("live centerline count at start: %d", live)
+    pull_ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    snap = root / f"snapshot={pull_ts}"
+    snap.mkdir()
+    t0 = time.monotonic()
+    n_geom_null = 0
+    with tempfile.TemporaryDirectory(dir=snap, prefix="_stage_") as stage:
+        parts = []
+        for i, (rows, _) in enumerate(client.iter_pages(
+                config.CENTERLINE_ID, CL_SELECT, page_size=page_size, id_field="socrata_id"), 1):
+            gdf = _centerline_frame(rows)
+            n_geom_null += int(gdf.geometry.isna().sum())
+            part = Path(stage) / f"part-{i:05d}.parquet"
+            gdf.to_parquet(part)
+            parts.append(part)
+        if not parts:
+            raise RuntimeError("centerline pull returned no rows")
+        full = gpd.GeoDataFrame(
+            pd.concat([gpd.read_parquet(p) for p in parts], ignore_index=True),
+            geometry="geometry", crs="EPSG:4326")
+    rows_n = len(full)
+    if rows_n < live or rows_n - live > CL_COUNT_TOLERANCE:
+        raise RuntimeError(f"row count mismatch: stored {rows_n} vs live {live} at start")
+    out = snap / "centerline.parquet"
+    full.to_parquet(out)
+    null_name = int(full["full_street_name"].isna().sum())
+    if n_geom_null:
+        log.warning("%d centerline rows have null/unparseable geometry", n_geom_null)
+    record = {
+        "pull_ts": pull_ts, "dataset": config.CENTERLINE_ID, "mode": "snapshot", "rows": rows_n,
+        "live_count_at_start": live, "null_geometry": n_geom_null,
+        "null_full_street_name": null_name, "api": client.api_used,
+        "duration_s": round(time.monotonic() - t0, 1),
+    }
+    _write_json(snap / "_meta.json", record)
+    manifest = raw_dir / "_manifest.json"
+    entries = json.loads(manifest.read_text()) if manifest.exists() else []
+    _write_json(manifest, [*entries, record])
+    (snap / "_SUCCESS").write_text(pull_ts)
+    log.info("done: %s", record)
+    return record

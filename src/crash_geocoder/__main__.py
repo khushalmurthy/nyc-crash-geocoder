@@ -14,6 +14,8 @@ def main(argv: list[str] | None = None) -> int:
     ing.add_argument("--limit-pages", type=int, default=None, help="smoke run: stop after N pages")
     ing.add_argument("--page-size", type=int, default=config.PAGE_SIZE)
     ing.add_argument("--full", action="store_true", help="force a new bulk batch")
+    cl = sub.add_parser("ingest-centerline", help="Snapshot street centerlines")
+    cl.add_argument("--page-size", type=int, default=config.PAGE_SIZE)
     sub.add_parser("audit", help="Coordinate audit")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -27,6 +29,11 @@ def main(argv: list[str] | None = None) -> int:
             ingest.bulk_crashes(**kw)
         else:
             ingest.incremental_crashes(**kw)
+        return 0
+    if args.command == "ingest-centerline":
+        from crash_geocoder import ingest
+
+        ingest.centerline_snapshot(page_size=args.page_size)
         return 0
     print(f"{args.command}: not implemented yet", file=sys.stderr)
     return 1

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import duckdb
+import geopandas as gpd
 
 from crash_geocoder import config, schema
 
@@ -63,3 +64,11 @@ def connect(root: Path = config.RAW_DIR) -> duckdb.DuckDBPyConnection:
             ORDER BY TRY_CAST(socrata_updated_at AS TIMESTAMP) DESC NULLS LAST, _batch_ts DESC) = 1"""
     )
     return con
+
+
+def load_centerline(root: Path = config.RAW_DIR) -> gpd.GeoDataFrame:
+    """Read the newest completed centerline snapshot (EPSG:4326)."""
+    done = sorted(Path(root).glob("centerline/snapshot=*/_SUCCESS"))
+    if not done:
+        raise FileNotFoundError(f"no completed centerline snapshot under {root}/centerline")
+    return gpd.read_parquet(done[-1].parent / "centerline.parquet")
