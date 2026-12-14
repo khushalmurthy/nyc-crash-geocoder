@@ -1,0 +1,34 @@
+[project]
+name = "crash-geocoder"
+version = "0.1.0"
+description = "Recover locations for NYC crashes missing coordinates using street names."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = [
+    "httpx",
+    "tenacity",
+    "duckdb",
+    "pyarrow",
+    "pandas",
+    "geopandas",
+    "shapely",
+    "python-dotenv",
+]
+
+[dependency-groups]
+dev = ["pytest", "respx", "ruff"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/crash_geocoder"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["network: needs internet"]
+
+[tool.ruff]
+line-length = 100
