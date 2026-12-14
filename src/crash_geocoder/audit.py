@@ -16,6 +16,9 @@ log = logging.getLogger(__name__)
 
 STATUSES = ("null", "zero", "out_of_bounds", "valid")
 PRESENCE = ("on+cross", "on_only", "cross_only", "off_only", "none")
+STATUS_ORDER = "CASE status " + " ".join(f"WHEN '{v}' THEN {i}" for i, v in enumerate(STATUSES)) + " END"
+PRESENCE_ORDER = ("CASE presence " + " ".join(f"WHEN '{v}' THEN {i}" for i, v in enumerate(PRESENCE))
+                  + " END")
 PHRASE = "potentially recoverable by intersection"
 
 
@@ -120,20 +123,21 @@ def compute_tables(con: duckdb.DuckDBPyConnection) -> dict[str, pd.DataFrame]:
     _create_base_view(con)
     q = lambda sql: con.execute(sql).df()
     t: dict[str, pd.DataFrame] = {}
-    t["overall"] = q("SELECT status, COUNT(*) AS n FROM audit_rows GROUP BY status")
+    t["overall"] = q(f"SELECT status, COUNT(*) AS n FROM audit_rows GROUP BY status ORDER BY {STATUS_ORDER}")
     t["by_borough"] = q("""
         SELECT borough_label AS borough, COUNT(*) AS total, SUM(invalid::INT) AS invalid,
                SUM((status='null')::INT) AS null_n, SUM((status='zero')::INT) AS zero_n,
                SUM((status='out_of_bounds')::INT) AS out_of_bounds_n
-        FROM audit_rows GROUP BY 1 ORDER BY (borough_label = '(blank)'), total DESC""")
+        FROM audit_rows GROUP BY 1 ORDER BY (borough_label = '(blank)'), total DESC, borough_label""")
     t["by_year"] = q("""
         SELECT yr AS year, COUNT(*) AS total, SUM(invalid::INT) AS invalid
         FROM audit_rows GROUP BY 1 ORDER BY 1""")
     t["borough_year"] = q("""
         SELECT borough_label AS borough, yr AS year, COUNT(*) AS total, SUM(invalid::INT) AS invalid
         FROM audit_rows GROUP BY 1, 2 ORDER BY 1, 2""")
-    t["presence"] = q("""
-        SELECT invalid, presence, COUNT(*) AS n FROM audit_rows GROUP BY 1, 2""")
+    t["presence"] = q(f"""
+        SELECT invalid, presence, COUNT(*) AS n FROM audit_rows GROUP BY 1, 2
+        ORDER BY invalid, {PRESENCE_ORDER}""")
     t["severity"] = q("""
         SELECT invalid, COUNT(*) AS total,
           SUM((COALESCE(number_of_persons_injured,0) >= 1)::INT) AS injured,
@@ -143,10 +147,10 @@ def compute_tables(con: duckdb.DuckDBPyConnection) -> dict[str, pd.DataFrame]:
           SUM((COALESCE(number_of_cyclist_injured,0) + COALESCE(number_of_cyclist_killed,0)
                >= 1)::INT) AS cyclist,
           SUM(COALESCE(number_of_persons_killed,0)) AS persons_killed
-        FROM audit_rows GROUP BY 1""")
+        FROM audit_rows GROUP BY 1 ORDER BY invalid""")
     t["highway"] = q("""
         SELECT invalid, COUNT(*) AS total, SUM(is_highway::INT) AS highway
-        FROM audit_rows GROUP BY 1""")
+        FROM audit_rows GROUP BY 1 ORDER BY invalid""")
     t["top_on_street"] = q("""
         SELECT UPPER(TRIM(on_street_name)) AS on_street_name, COUNT(*) AS n
         FROM audit_rows WHERE invalid AND LENGTH(TRIM(COALESCE(on_street_name,''))) > 0
@@ -192,9 +196,8 @@ def distance_diagnostic(con: duckdb.DuckDBPyConnection, root: Path = config.RAW_
         "far_n": int((d > config.SUSPECT_DISTANCE_M).sum()),
         "median_m": float(d.median()),
         "p95_m": float(d.quantile(0.95)),
-        "seconds": time.time() - t0,
     }
-    log.info("distance diagnostic: %d points in %.1fs", out["sample"], out["seconds"])
+    log.info("distance diagnostic: %d points in %.1fs", out["sample"], time.time() - t0)
     return out
 
 
@@ -401,8 +404,7 @@ def render_report(t: dict[str, pd.DataFrame], meta: dict, diag: dict | None) -> 
             f"{diag['far_pct']:.1f}% ({n(diag['far_n'])}) lie farther than "
             f"{config.SUSPECT_DISTANCE_M} m from the nearest street centerline. Median distance "
             f"{diag['median_m']:.1f} m; 95th percentile {diag['p95_m']:.1f} m. Distances use "
-            f"both layers in EPSG:2263, feet converted to meters (x0.3048). Runtime "
-            f"{diag['seconds']:.0f} s.\n")
+            f"both layers in EPSG:2263, feet converted to meters (x0.3048).\n")
         add("These points have coordinates but may be misplaced (outside NYC but inside the "
             "bounding box, or snapped wrong). They are NOT reclassified. Phase 2 may revisit "
             "them.\n")

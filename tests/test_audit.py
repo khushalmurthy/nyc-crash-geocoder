@@ -106,3 +106,17 @@ def test_status_counts_sum_and_report():
     assert "potentially recoverable by intersection" in text
     assert not re.search(r"(?<!potentially )recoverable", text, re.IGNORECASE)
     assert isinstance(pd.DataFrame(t["examples"]), pd.DataFrame)
+
+
+def test_csv_outputs_byte_identical(tmp_path):
+    diag = {"sample": 5, "far_pct": 0.0, "far_n": 0, "median_m": 0.5, "p95_m": 1.0}
+    outs = []
+    for i in range(2):
+        con = fixture_con()
+        t = audit.compute_tables(con)
+        d = tmp_path / f"run{i}"
+        audit.write_csvs(t, diag, d)
+        outs.append({p.name: p.read_bytes() for p in sorted(d.glob("*.csv"))})
+    assert outs[0] == outs[1]
+    assert "seconds" not in outs[0]["diagnostic.csv"].decode()
+    assert outs[0]["overall.csv"].decode().splitlines()[1].startswith("null,")
