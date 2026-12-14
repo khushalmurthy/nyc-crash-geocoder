@@ -3,6 +3,7 @@
 import argparse
 import logging
 import sys
+from pathlib import Path
 
 from crash_geocoder import config
 
@@ -16,7 +17,8 @@ def main(argv: list[str] | None = None) -> int:
     ing.add_argument("--full", action="store_true", help="force a new bulk batch")
     cl = sub.add_parser("ingest-centerline", help="Snapshot street centerlines")
     cl.add_argument("--page-size", type=int, default=config.PAGE_SIZE)
-    sub.add_parser("audit", help="Coordinate audit")
+    au = sub.add_parser("audit", help="Coordinate audit")
+    au.add_argument("--out", type=Path, default=None, help="write report here (preview; no CSVs)")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)  # request URLs only; keep logs quiet
@@ -34,6 +36,11 @@ def main(argv: list[str] | None = None) -> int:
         from crash_geocoder import ingest
 
         ingest.centerline_snapshot(page_size=args.page_size)
+        return 0
+    if args.command == "audit":
+        from crash_geocoder import audit
+
+        audit.run_audit(out=args.out)
         return 0
     print(f"{args.command}: not implemented yet", file=sys.stderr)
     return 1
