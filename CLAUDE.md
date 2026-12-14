@@ -18,7 +18,10 @@ About 11% of rows in the NYC crash dataset have no usable coordinates (null, 0, 
 
 ## Pipeline
 
-1. `ingest`: bulk pull, then incremental pulls (`crash_date` after the last stored date, deduped on `collision_id`). Store raw Parquet in `data/raw/`, query with DuckDB.
+1. `ingest`: bulk pull, then incremental pulls. Store raw Parquet in `data/raw/` (append-only batches), query with DuckDB.
+   - Incremental re-pulls rows with `crash_date >= (max stored crash_date - 30 days)`. `:updated_at` was checked and rejected as the primary filter: Socrata only tracks real row edits for some update methods, and a full replace re-stamps every row (h9gi-nx95 was fully replaced on 2026-10-29). Each pull still records max `:updated_at` in `data/raw/_manifest.json`. See `docs/socrata_notes.md` section D.
+   - Dedupe on `collision_id`, keeping the newest version (`:updated_at`, then batch time).
+   - Edits to crashes older than the lookback are missed, so run `ingest --full` periodically. A full refresh supersedes earlier batches, so rows deleted upstream drop out.
 2. `audit`: count missing/invalid coordinates overall and by borough, year, and presence of street-name fields.
 3. `normalize`: rule-based street-name cleanup (abbreviations, directionals, ordinals, bridge/expressway variants).
 4. `candidates`: for each raw street string, generate top-k official CSCL street names with rapidfuzz.
