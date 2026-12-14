@@ -1,0 +1,50 @@
+"""DuckDB access to raw Parquet: `crashes_raw` (all rows) and `crashes` (typed, deduped)."""
+
+from pathlib import Path
+
+import duckdb
+
+from crash_geocoder import config, schema
+
+INT_COLS = [n for n, _ in schema.CRASHES_COLUMNS if n.startswith("number_of_")]
+DOUBLE_COLS = ["latitude", "longitude"]
+
+
+def _typed_select() -> str:
+    parts = []
+    for name, _ in schema.CRASHES_COLUMNS:
+        if name == "crash_date":
+            parts.append("CAST(TRY_CAST(crash_date AS TIMESTAMP) AS DATE) AS crash_date")
+        elif name in INT_COLS:
+            parts.append(f"TRY_CAST(TRY_CAST({name} AS DOUBLE) AS INTEGER) AS {name}")
+        elif name in DOUBLE_COLS:
+            parts.append(f"TRY_CAST({name} AS DOUBLE) AS {name}")
+        else:
+            parts.append(name)
+    parts += ["socrata_id", "TRY_CAST(socrata_updated_at AS TIMESTAMP) AS updated_at", "_batch_ts"]
+    return ", ".join(parts)
+
+
+def connect(root: Path = config.RAW_DIR) -> duckdb.DuckDBPyConnection:
+    con = duckdb.connect()
+    batches = sorted(p.parent for p in Path(root).glob("crashes/batch=*/_SUCCESS"))
+    if batches:
+        globs = ", ".join("'" + str(b / "year=*" / "*.parquet").replace("'", "''") + "'"
+                          for b in batches)
+        con.execute(
+            f"CREATE VIEW crashes_raw AS SELECT * EXCLUDE (batch, year) FROM read_parquet("
+            f"[{globs}], hive_partitioning=true, "
+            "hive_types={'batch': VARCHAR, 'year': VARCHAR}, union_by_name=true)")
+    else:
+        cols = ", ".join(f'NULL::VARCHAR AS "{c}"' for c in
+                         ["socrata_id", "socrata_updated_at", *(n for n, _ in schema.CRASHES_COLUMNS),
+                          "_batch_ts"])
+        con.execute(f"CREATE VIEW crashes_raw AS SELECT {cols} WHERE false")
+    con.execute(
+        f"""CREATE VIEW crashes AS
+        SELECT {_typed_select()} FROM crashes_raw
+        QUALIFY row_number() OVER (
+            PARTITION BY collision_id
+            ORDER BY TRY_CAST(socrata_updated_at AS TIMESTAMP) DESC NULLS LAST, _batch_ts DESC) = 1"""
+    )
+    return con
