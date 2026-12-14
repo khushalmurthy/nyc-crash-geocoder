@@ -37,6 +37,49 @@ HIGHWAY_KEYWORDS = (
 )
 
 
+# ---------------------------------------------------------------- phase 2: geocoding baseline
+INTERIM_DIR = DATA_DIR / "interim"
+SPLITS_DIR = DATA_DIR / "splits"
+
+# Crash `borough` label -> CSCL `boroughcode`. Confirmed from data on 2026-12-14: for 20,000
+# sampled valid 2025 crashes, the nearest CSCL segment had this code for >= 99.4% of each label.
+BOROUGH_CODES = {
+    "MANHATTAN": "1",
+    "BRONX": "2",
+    "BROOKLYN": "3",
+    "QUEENS": "4",
+    "STATEN ISLAND": "5",
+}
+
+# Candidate generation. Initial values; tune on dev/era_dev only, never on test/era_test.
+CANDIDATE_K = 5          # top-k official names kept per raw string
+MIN_SCORE = 85.0         # rapidfuzz score (0-100) a candidate needs to be accepted
+TIE_BAND = 3.0           # also accept candidates within this many points of the best score
+
+# Resolution. Initial values; tune on dev/era_dev only.
+NODE_SNAP_FT = 1.0       # segment endpoints closer than this share a node (EPSG:2263 feet)
+CLUSTER_M = 100.0        # single-linkage radius for grouping candidate intersection points
+NEAR_MISS_M = 30.0       # closest approach accepted as a low-confidence intersection
+
+# CSCL names that label a kind of segment rather than a street. All occur in all 5 boroughs
+# (probe of inkn-q76z snapshot 20261214T214635Z). Excluded from the candidate vocabulary.
+GENERIC_NAMES = (
+    "ALLEY", "BIKE PATH", "CONNECTOR", "DRIVEWAY", "PEDESTRIAN AND BIKE PATH LINK",
+    "PEDESTRIAN OPAS", "PEDESTRIAN PATH", "UNNAMED ST",
+)
+
+# Evaluation splits over rows with valid coordinates (see splits.py). Fixed: phase 3 reuses them.
+TEST_YEAR = 2026         # most recent year (partial)
+DEV_YEAR = 2025
+ERA_YEARS = (2012, 2016)  # inclusive; the period most invalid rows come from
+SPLIT_BUCKETS = 100       # bucket = int(md5(collision_id)[:8], 16) % SPLIT_BUCKETS
+ERA_TEST_BUCKETS = (0, 1)
+ERA_DEV_BUCKETS = (2, 3)
+HELD_OUT_SPLITS = ("test", "era_test", "dev", "era_dev")  # phase 3 must never train on these
+TEST_SPLITS = ("test", "era_test")  # evaluated once, after thresholds are frozen
+TUNING_SPLITS = ("dev", "era_dev")
+
+
 def get_app_token() -> str | None:
     """Load .env and return SOCRATA_APP_TOKEN, or None if unset. Never log the value."""
     load_dotenv(REPO_ROOT / ".env")
