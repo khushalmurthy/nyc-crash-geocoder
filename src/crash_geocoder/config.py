@@ -78,6 +78,9 @@ ERA_DEV_BUCKETS = (2, 3)
 HELD_OUT_SPLITS = ("test", "era_test", "dev", "era_dev")  # phase 3 must never train on these
 TEST_SPLITS = ("test", "era_test")  # evaluated once, after thresholds are frozen
 TUNING_SPLITS = ("dev", "era_dev")
+ALIAS_SNAP_M = 40.0      # evaluator: CSCL segments within this many metres of the truth give the true names
+ALIAS_SIM_MAX = 60.0     # evaluator: raw street with best similarity (0-100) below this to all true names = missing alias
+LION_GATE_PCT = 1.0      # evaluator: pull LION if missing-alias rows exceed this % of dev rows
 
 
 def get_app_token() -> str | None:

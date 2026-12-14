@@ -1,6 +1,6 @@
 .PHONY: all ingest audit test train eval
 
-all: ingest audit test
+all: ingest audit test eval
 
 ingest:
 	uv run python -m crash_geocoder ingest
@@ -16,4 +16,4 @@ train:
 	@echo "not implemented in phase 1"; exit 1
 
 eval:
-	@echo "not implemented in phase 1"; exit 1
+	uv run python -m crash_geocoder evaluate --final --force
