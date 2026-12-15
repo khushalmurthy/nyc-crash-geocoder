@@ -379,7 +379,7 @@ def _render(out, mode):
             "status": ["resolved", "ambiguous"], "reason": [None, "multi_borough"],
             "borough_present": ["blank", "present"]})
         out.tables["invalid_status"] = evaluate.invalid_status_table(inv)
-    return evaluate.render_report(out, meta, EV, None)
+    return evaluate.render_report(out, meta, EV)
 
 
 @pytest.mark.parametrize("mode", ["tuning", "final"])
@@ -407,13 +407,15 @@ def test_alias_provenance(tmp_path):
         "crash_date": [date(2026, 3, 1), date(2025, 3, 1), date(2026, 3, 1)],
         "latitude": [40.7, 40.7, None], "longitude": [-73.9, -73.9, None]}))
     con.execute("CREATE VIEW crashes AS SELECT * FROM df")
-    missing = evaluate.alias_provenance(con, tmp_path / "none.csv")
+    no_ret = tmp_path / "none_r.csv"
+    missing = evaluate.alias_provenance(con, tmp_path / "none.csv", no_ret)
     assert missing["present"] is False
     p = tmp_path / "a.csv"
     pd.DataFrame({"alias": ["A", "B", "C"], "target": ["X", "Y", "Z"],
                   "source": ["dev", "dev", "invalid"],
                   "example_collision_id": ["d1", "t1", "i1"]}).to_csv(p, index=False)
-    r = evaluate.alias_provenance(con, p)
+    r = evaluate.alias_provenance(con, p, no_ret)
+    assert r["retired"]["present"] is False
     assert r["n"] == 3 and r["n_in_test"] == 1 and r["n_source_mismatch"] == 1
     assert dict(zip(r["by_source"].source, r["by_source"].n, strict=True)) == {"dev": 2, "invalid": 1}
 
@@ -445,3 +447,48 @@ def test_splits_do_not_overlap():
     if f.exists():
         on_disk = pd.read_parquet(f)
         assert on_disk["collision_id"].is_unique
+
+
+def test_alias_provenance_checks_active_and_retired(tmp_path):
+    con = duckdb.connect()
+    con.register("df", pd.DataFrame({
+        "collision_id": ["t1", "d1", "i1"],
+        "crash_date": [date(2026, 3, 1), date(2025, 3, 1), date(2026, 3, 1)],
+        "latitude": [40.7, 40.7, None], "longitude": [-73.9, -73.9, None]}))
+    con.execute("CREATE VIEW crashes AS SELECT * FROM df")
+    act, ret = tmp_path / "a.csv", tmp_path / "r.csv"
+    pd.DataFrame({"alias": ["A"], "target": ["X"], "source": ["invalid"],
+                  "example_collision_id": ["i1"]}).to_csv(act, index=False)
+    pd.DataFrame({"alias": ["B", "C"], "target": ["Y", "Z"], "source": ["invalid", "dev"],
+                  "example_collision_id": ["i1", "t1"],
+                  "retired": "covered by LION"}).to_csv(ret, index=False)
+    r = evaluate.alias_provenance(con, act, ret)
+    assert r["n"] == 1 and r["retired"]["n"] == 2
+    assert dict(zip(r["retired"]["by_source"].source, r["retired"]["by_source"].n,
+                    strict=True)) == {"dev": 1, "invalid": 1}
+    assert r["n_in_test"] == 1  # the retired file's test-split example is caught
+    assert r["n_source_mismatch"] == 1  # retired "dev" alias whose example is in test
+
+
+def test_final_run_is_self_contained(tmp_path, monkeypatch):
+    pop = make_pop().assign(split="test")
+    truth = make_truth(pop)
+    monkeypatch.setattr(config, "TEST_SPLITS", ("test",))
+    monkeypatch.setattr(evaluate, "_setup", lambda names: (duckdb.connect(), toy_cl(truth), pop,
+                                                           truth))
+    monkeypatch.setattr(evaluate.splits_mod, "write_splits", lambda con: None)
+    monkeypatch.setattr(evaluate, "load_invalid_population", lambda con: pop[
+        list(resolve.INPUT_COLUMNS)].iloc[:2])
+    monkeypatch.setattr(evaluate, "alias_provenance",
+                        lambda con: {"present": False, "retired": {"present": False}})
+    monkeypatch.setattr(evaluate, "load_evidence", lambda con, reports=None: EV)
+    interim, reports = tmp_path / "interim", tmp_path / "reports"
+    path = evaluate.run_final(geocode_fn=FakeGeocode(), interim=interim, reports=reports)
+    text = path.read_text()
+    assert "Alternate street names (LION)" in text
+    assert evaluate.LION_GATE_DECISION in text
+    assert "final-split failure statistic; not used for any decision" in text
+    assert "Source: tuning" not in text and "TUNING" not in text
+    assert text.count("tuning_20261215T000616Z") == 1  # only inside the fixed decision statement
+    assert (reports / "recovery_eval_tables" / "lion_gate.csv").exists()
+    assert not list(interim.glob("tuning_*"))

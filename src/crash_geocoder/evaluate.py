@@ -77,6 +77,7 @@ SHORT_SUFFIXES = ("AVE", "ST", "RD", "BLVD", "PL", "DR", "PKWY", "LN", "CT", "TE
 EVAL_DIR = config.INTERIM_DIR / "eval"
 FINAL_RUN_FILE = EVAL_DIR / "final_run.json"
 ALIASES_PATH = config.REPO_ROOT / "src" / "crash_geocoder" / "data" / "street_aliases.csv"
+RETIRED_ALIASES_PATH = ALIASES_PATH.with_name("street_aliases_retired.csv")
 ALIAS_SOURCES = ("invalid", "dev", "era_dev", "lion")
 
 _TO_2263 = Transformer.from_crs("EPSG:4326", "EPSG:2263", always_xy=True)
@@ -612,7 +613,8 @@ def evidence_lines(ev: dict) -> list[str]:
     return L
 
 
-def alias_provenance(con: duckdb.DuckDBPyConnection | None, path: Path = ALIASES_PATH) -> dict:
+def _alias_file_check(con: duckdb.DuckDBPyConnection | None, path: Path) -> dict:
+    """Counts by source and the example-collision checks for one alias CSV."""
     if not path.exists():
         return {"present": False, "path": str(path)}
     a = pd.read_csv(path, dtype=str, keep_default_na=False)
@@ -639,6 +641,24 @@ def alias_provenance(con: duckdb.DuckDBPyConnection | None, path: Path = ALIASES
         elif src == "invalid":
             mism += int(sub["split"].notna().sum())  # invalid rows have no split
     out["n_source_mismatch"] = mism
+    return out
+
+
+def alias_provenance(con: duckdb.DuckDBPyConnection | None, path: Path = ALIASES_PATH,
+                     retired_path: Path = RETIRED_ALIASES_PATH) -> dict:
+    """Active aliases (top-level keys) plus retired ones under "retired".
+
+    n_in_test and n_source_mismatch at the top level cover BOTH files.
+    """
+    out = _alias_file_check(con, path)
+    ret = _alias_file_check(con, retired_path)
+    out["retired"] = ret
+    checked = [d for d in (out, ret) if d.get("present")]
+    if checked and all(d.get("n_in_test") is not None for d in checked):
+        out["n_in_test"] = sum(d["n_in_test"] for d in checked)
+        out["n_source_mismatch"] = sum(d["n_source_mismatch"] for d in checked)
+    elif checked:
+        out["n_in_test"] = out["n_source_mismatch"] = None
     return out
 
 
@@ -753,11 +773,6 @@ def _meta(mode: str, split_names, sizes, geocode_note: str = "") -> dict:
             "note": geocode_note}
 
 
-def _latest_tuning_lion() -> tuple[pd.DataFrame, str] | None:
-    files = sorted(EVAL_DIR.glob("tuning_*/lion_gate.csv"))
-    return (pd.read_csv(files[-1]), files[-1].parent.name) if files else None
-
-
 def write_tables(tables: dict[str, pd.DataFrame], out: Path) -> list[Path]:
     out.mkdir(parents=True, exist_ok=True)
     paths = []
@@ -795,7 +810,7 @@ def run_tuning(split_names=config.TUNING_SPLITS, geocode_fn=None, interim: Path 
     interim.mkdir(parents=True, exist_ok=True)
     write_tables(out.tables, interim / f"tuning_{stamp}")
     md = interim / f"tuning_{stamp}.md"
-    md.write_text(render_report(out, meta, ev, None))
+    md.write_text(render_report(out, meta, ev))
     log.info("tuning run done in %.1fs: %s", time.time() - t0, md)
     return md
 
@@ -832,13 +847,15 @@ def run_final(force: bool = False, geocode_fn=None, interim: Path = EVAL_DIR,
     meta["invalid_n"] = len(inv_res)
     meta["total_seconds"] = time.time() - t0
     ev = load_evidence(con, reports)
-    lion = _latest_tuning_lion()
+    empty = pd.DataFrame(columns=["source", "n"])
     out.tables["alias_provenance"] = (meta["alias"]["by_source"] if meta["alias"].get("present")
-                                      else pd.DataFrame(columns=["source", "n"]))
+                                      else empty)
+    out.tables["alias_retired"] = (meta["alias"]["retired"]["by_source"]
+                                   if meta["alias"]["retired"].get("present") else empty)
     reports.mkdir(parents=True, exist_ok=True)
     write_tables(out.tables, reports / "recovery_eval_tables")
     path = reports / "recovery_eval.md"
-    path.write_text(render_report(out, meta, ev, lion))
+    path.write_text(render_report(out, meta, ev))
     record.update(status="completed", finished=datetime.now(UTC).isoformat(),
                   seconds=round(time.time() - t0, 1), report=str(path))
     guard.write_text(json.dumps(record, indent=2, sort_keys=True))
@@ -876,7 +893,7 @@ def _esc(df: pd.DataFrame) -> pd.DataFrame:
                                                                                 regex=False))
 
 
-def render_report(out: EvalOutput, meta: dict, ev: dict, lion) -> str:
+def render_report(out: EvalOutput, meta: dict, ev: dict) -> str:
     T = out.tables
     m = T["metrics"]
     final = meta["mode"] == "final"
@@ -1030,18 +1047,17 @@ def render_report(out: EvalOutput, meta: dict, ev: dict, lion) -> str:
             add(f"- Effect on `{sp}` (borough hidden), baseline vs CSCL-only: resolved "
                 f"{_f(b_.pct_resolved)}% vs {_f(c_.pct_resolved)}%; within 200 m of all rows "
                 f"{_f(b_.pct_within_200m_of_all)}% vs {_f(c_.pct_within_200m_of_all)}%.")
-    add("\nThe missing_alias table below is from the tuning run named in its source line "
-        "(TUNING numbers, used only for the gate decision).\n")
-    lg = T["lion_gate"] if not final else None
-    src = "this run"
     if final:
-        if lion is None:
-            add("No tuning run found under data/interim/eval/, so the gate number is not "
-                "available.\n")
-        else:
-            lg, src = lion
+        add("\nThe table below is computed on the final splits in this run: final-split failure "
+            "statistic; not used for any decision.\n")
+        lg = T["lion_gate"]
+        add("Source: this run (final splits).\n")
+    else:
+        add("\nThe missing_alias table below is from this tuning run (TUNING numbers, used only "
+            "for the gate decision).\n")
+        lg = T["lion_gate"]
+        add("Source: this run.\n")
     if lg is not None:
-        add(f"Source: {src}.\n")
         add(audit.md_table(pd.DataFrame({
             "split": lg.split, "condition": lg.condition,
             "missing_alias rows (flag)": lg.n_missing_alias.map(audit.n),
@@ -1086,18 +1102,26 @@ def render_report(out: EvalOutput, meta: dict, ev: dict, lion) -> str:
     add("LION names are a separate reference vocabulary, not curated aliases; they are not "
         "counted here.\n")
     if not al.get("present"):
-        add("`street_aliases.csv` does not exist yet, so there are no aliases to audit.\n")
+        add("`street_aliases.csv` does not exist yet, so there are no active aliases to audit.\n")
     else:
-        add(f"{audit.n(al['n'])} aliases. By source:\n")
+        add(f"Active aliases: {audit.n(al['n'])}. By source:\n")
         add(audit.md_table(al["by_source"].assign(n=al["by_source"]["n"].map(audit.n))) + "\n")
         if al.get("bad_sources"):
             add(f"Unexpected source values: {al['bad_sources']}.\n")
+    rt = al.get("retired", {"present": False})
+    if rt.get("present"):
+        add(f"Retired aliases: {audit.n(rt['n'])}. By source:\n")
+        add(audit.md_table(rt["by_source"].assign(n=rt["by_source"]["n"].map(audit.n))) + "\n")
+        add("Aliases were retired when LION names covered the same variant: a curated alias "
+            "overrides LION's location-specific names, so keeping it could hide the right "
+            "street for some places.\n")
+    if al.get("present") or rt.get("present"):
         if al.get("n_in_test") is None:
             add("Example collision ids could not be checked.\n")
         else:
-            add(f"Aliases whose example row is in test or era_test: **{al['n_in_test']}** "
-                "(must be 0). Examples whose split disagrees with the stated source: "
-                f"{al['n_source_mismatch']}.\n")
+            add("Checked over both the active and the retired file: aliases whose example row "
+                f"is in test or era_test: **{al['n_in_test']}** (must be 0). Examples whose "
+                f"split disagrees with the stated source: {al['n_source_mismatch']}.\n")
 
     # limitations
     add("## Limitations\n")
