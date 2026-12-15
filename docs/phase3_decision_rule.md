@@ -149,3 +149,22 @@ The thresholds live in `config.py` (`STRESS_DROP_POINTS`, `STRESS_HEADROOM_POINT
   carry errors the stress test does not inject (unmatched ramps, wrong cross streets).
 - The 2025 invalid slice has 602 rows, so its rates (and the `dev` corruption targets) are noisy.
 - The hand-labeled sample is 100 strings from all years.
+
+## Amendment 1 (2026-12-15), after the first corrupted run
+
+The rule, the metric, the thresholds (2.0 points, 1.0 point) and the match check are unchanged. Two
+changes to how the strings are produced, and three additions that explain the result:
+
+1. Nickname source. The first run took a nickname from any LION alternate-only name of the true
+   street in the true borough. Alternates often cover only part of a street, so a crash on another
+   stretch got a name that does not exist there, and the baseline found no intersection (3 to 4
+   points of that run's drop). Nicknames now come only from alternates on CSCL segments within 40 m
+   of the true point that also carry the street's name. This was changed after seeing the first
+   run's numbers. First run: placement drop 7.09 points, headroom 3.67 points, decision BUILD
+   DeBERTa. Current run: drop 3.65, headroom 3.66, decision BUILD DeBERTa. Both are in
+   `reports/stress_test.md`.
+2. Punctuation characters inserted are limited to printable ASCII (no control or accented
+   characters) and never `&`.
+3. Added, report-only, not part of the rule: a one-feature-at-a-time ablation, a table of why
+   rows fail, a counterfactual in which a suffix is added when exactly one short suffix gives an
+   official name, and a Wilson interval for the 2025 missing-suffix rate.
