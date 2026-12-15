@@ -14,6 +14,7 @@ import json
 import logging
 import re
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -42,7 +43,20 @@ FT_TO_M = 0.3048
 WITHIN_M = (50, 200)
 CONDITIONS = ("borough_recorded", "borough_hidden")
 HEADLINE_CONDITION = "borough_hidden"
-METHODS = (("baseline", True), ("exact_only", False))  # (name, fuzzy flag)
+# (name, fuzzy flag). Alphabetical order is also the table order: baseline, cscl_only, exact_only.
+METHODS = (("baseline", True), ("cscl_only", True), ("exact_only", False))
+METHOD_DESCRIPTIONS = {
+    "baseline": "name cleanup + rapidfuzz matching + intersection, using official CSCL street "
+                "names plus LION primary and alternate names (when config.USE_LION_NAMES is on)",
+    "cscl_only": "the same as baseline but with LION names switched off (CSCL names only)",
+    "exact_only": "no fuzzy step: only strings that exactly equal an official name after "
+                  "cleanup (LION names stay at their config setting)",
+}
+LION_GATE_DECISION = (
+    "The gate fired in tuning run tuning_20261215T000616Z (era_dev, borough as recorded: 1.53% "
+    "of rows > 1%). On dev alone it was 0.44-0.45%; the plan's rule said 'dev rows' and was "
+    "applied to both tuning splits."
+)
 BOROUGH_NAMES = tuple(config.BOROUGH_CODES)
 CODE_TO_BOROUGH = {v: k for k, v in config.BOROUGH_CODES.items()}
 OTHER_BOROUGH = "(other)"
@@ -637,19 +651,56 @@ class EvalOutput:
     timings: dict[str, float] = field(default_factory=dict)
 
 
+@contextmanager
+def method_scope(method: str):
+    """cscl_only: LION names off, with the resolve context rebuilt before and after.
+
+    Fails loudly if the switch or resolve.set_context is missing, so a silent no-op cannot
+    produce numbers identical to baseline.
+    """
+    if method != "cscl_only":
+        yield
+        return
+    if not hasattr(resolve, "set_context"):
+        raise RuntimeError("resolve.set_context is missing: cannot run cscl_only")
+    if not hasattr(config, "USE_LION_NAMES"):
+        raise RuntimeError("config.USE_LION_NAMES is missing: cannot run cscl_only")
+    old = config.USE_LION_NAMES
+    resolve.set_context(None)
+    config.USE_LION_NAMES = False
+    try:
+        yield
+    finally:
+        config.USE_LION_NAMES = old
+        resolve.set_context(None)
+
+
+def lion_info(root: Path = config.RAW_DIR) -> dict:
+    """Newest LION snapshot metadata from data/raw/lion/*/_meta.json (nothing hard-coded)."""
+    files = sorted(Path(root).glob("lion/snapshot=*/_meta.json"))
+    use = bool(getattr(config, "USE_LION_NAMES", False))
+    if not files:
+        return {"use": use, "present": False}
+    meta = json.loads(files[-1].read_text())
+    return {"use": use, "present": True, "snapshot": files[-1].parent.name,
+            "version": meta.get("lion_version"), "sha256": meta.get("zip_sha256")}
+
+
 def evaluate_population(pop: pd.DataFrame, truth: pd.DataFrame, cl, geocode_fn,
                         split_names) -> EvalOutput:
     """Run every split x condition x method once, on the whole frame, and build the tables."""
     cells, timings = {}, {}
-    for split in sorted(split_names):
-        pop_s = pop[pop["split"] == split].sort_values("collision_id").reset_index(drop=True)
-        for cond in CONDITIONS:
-            for method, fuzzy in METHODS:
-                t0 = time.time()
-                cells[(split, cond, method)] = run_cell(pop_s, truth, geocode_fn, cond, fuzzy)
-                timings[f"{split}/{cond}/{method}"] = time.time() - t0
-                log.info("geocoded %s %s %s: %d rows in %.1fs", split, cond, method, len(pop_s),
-                         timings[f"{split}/{cond}/{method}"])
+    for method, fuzzy in METHODS:
+        with method_scope(method):
+            for split in sorted(split_names):
+                pop_s = pop[pop["split"] == split].sort_values("collision_id").reset_index(
+                    drop=True)
+                for cond in CONDITIONS:
+                    t0 = time.time()
+                    cells[(split, cond, method)] = run_cell(pop_s, truth, geocode_fn, cond, fuzzy)
+                    timings[f"{split}/{cond}/{method}"] = time.time() - t0
+                    log.info("geocoded %s %s %s: %d rows in %.1fs", split, cond, method,
+                             len(pop_s), timings[f"{split}/{cond}/{method}"])
     counts, examples, flags = category_tables(cells, truth, cl)
     fs = []
     for split in sorted(split_names):
@@ -697,7 +748,7 @@ def _meta(mode: str, split_names, sizes, geocode_note: str = "") -> dict:
     pull = (audit.pull_info(json.loads(manifest_path.read_text())) if manifest_path.exists()
             else {"bulk_ts": "unknown", "inc_ts": "unknown"})
     return {"mode": mode, "splits": list(split_names), "sizes": sizes, "pull": pull,
-            "commit": audit.git_commit(), "thresholds": _thresholds(),
+            "commit": audit.git_commit(), "thresholds": _thresholds(), "lion": lion_info(),
             "generated": datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC"),
             "note": geocode_note}
 
@@ -855,7 +906,7 @@ def render_report(out: EvalOutput, meta: dict, ev: dict, lion) -> str:
     add("\n".join(caveat_block(ev)))
     for s in meta["splits"]:
         b = m[(m.split == s) & (m.condition == HEADLINE_CONDITION) & (m.truth_borough == "ALL")]
-        if len(b) == 2:
+        if {"baseline", "exact_only", "cscl_only"} <= set(b.method):
             r = b[b.method == "baseline"].iloc[0]
             e = b[b.method == "exact_only"].iloc[0]
             add(f"- `{s}` ({audit.n(r['n'])} rows, borough hidden): the fuzzy baseline resolved "
@@ -878,8 +929,8 @@ def render_report(out: EvalOutput, meta: dict, ev: dict, lion) -> str:
     add("The borough field was blanked for every row, because 77% of real invalid rows have no "
         "borough. Rows are grouped by the true borough (the borough of the street segment nearest "
         "the true point). \"Of resolved\" divides by rows that got a point; \"of all\" divides by "
-        "every row. \"baseline\" is normalization + rapidfuzz + intersection; \"exact_only\" "
-        "turns the fuzzy step off.\n")
+        "every row. Methods: " + "; ".join(f"\"{k}\" is {v}" for k, v in
+                                          METHOD_DESCRIPTIONS.items()) + ".\n")
     h = m[(m.condition == HEADLINE_CONDITION) & (m.truth_borough == "ALL")]
     add(audit.md_table(_short(h)) + "\n")
 
@@ -962,10 +1013,25 @@ def render_report(out: EvalOutput, meta: dict, ev: dict, lion) -> str:
         add(audit.md_table(_esc(e)) + "\n")
 
     # LION gate
-    add("## LION gate (missing alias)\n")
-    add(f"Rule: if rows meeting the missing_alias rule exceed {LION_GATE_PCT:.0f}% of dev rows (either condition), "
-        "pull LION alternate names. Numbers below are TUNING numbers (dev, era_dev), used only "
-        "for this decision.\n")
+    add("## Alternate street names (LION)\n")
+    add(f"Rule: if rows meeting the missing_alias rule exceed {LION_GATE_PCT:.0f}% of dev rows "
+        "(either condition), pull LION alternate names.\n")
+    add(LION_GATE_DECISION + "\n")
+    li = meta.get("lion", {"use": bool(getattr(config, "USE_LION_NAMES", False)),
+                           "present": False})
+    add(f"LION names in use (config.USE_LION_NAMES): **{li['use']}**."
+        + (f" Snapshot {li['snapshot']}, LION version {li['version']}, sha256 {li['sha256']}."
+           if li.get("present") else " No LION snapshot found under data/raw/lion/.") + "\n")
+    for sp in meta["splits"]:
+        g = m[(m.split == sp) & (m.condition == HEADLINE_CONDITION) & (m.truth_borough == "ALL")
+              ].set_index("method")
+        if {"baseline", "cscl_only"} <= set(g.index):
+            b_, c_ = g.loc["baseline"], g.loc["cscl_only"]
+            add(f"- Effect on `{sp}` (borough hidden), baseline vs CSCL-only: resolved "
+                f"{_f(b_.pct_resolved)}% vs {_f(c_.pct_resolved)}%; within 200 m of all rows "
+                f"{_f(b_.pct_within_200m_of_all)}% vs {_f(c_.pct_within_200m_of_all)}%.")
+    add("\nThe missing_alias table below is from the tuning run named in its source line "
+        "(TUNING numbers, used only for the gate decision).\n")
     lg = T["lion_gate"] if not final else None
     src = "this run"
     if final:
@@ -1017,6 +1083,8 @@ def render_report(out: EvalOutput, meta: dict, ev: dict, lion) -> str:
     # alias provenance
     al = meta.get("alias", {"present": False})
     add("## Alias table provenance\n")
+    add("LION names are a separate reference vocabulary, not curated aliases; they are not "
+        "counted here.\n")
     if not al.get("present"):
         add("`street_aliases.csv` does not exist yet, so there are no aliases to audit.\n")
     else:

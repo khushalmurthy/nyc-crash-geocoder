@@ -161,7 +161,56 @@ def test_one_geocode_call_per_cell():
     pop = make_pop()
     fake = FakeGeocode()
     evaluate.evaluate_population(pop, make_truth(pop), toy_cl(make_truth(pop)), fake, ["dev"])
-    assert len(fake.calls) == 4 and all(c[2] == len(pop) for c in fake.calls)  # whole frame
+    assert len(fake.calls) == 6 and all(c[2] == len(pop) for c in fake.calls)  # whole frame
+
+
+def test_cscl_only_toggles_lion_and_restores(monkeypatch):
+    seen, ctx = [], []
+    monkeypatch.setattr(config, "USE_LION_NAMES", True, raising=False)
+    monkeypatch.setattr(resolve, "set_context", lambda c: ctx.append(c), raising=False)
+
+    class Spy(FakeGeocode):
+        def __call__(self, rows, *, fuzzy=True):
+            seen.append(config.USE_LION_NAMES)
+            return super().__call__(rows, fuzzy=fuzzy)
+
+    pop = make_pop()
+    truth = make_truth(pop)
+    o = evaluate.evaluate_population(pop, truth, toy_cl(truth), Spy(), ["dev"])
+    # method order baseline, cscl_only, exact_only; two conditions each
+    assert seen == [True, True, False, False, True, True]
+    assert config.USE_LION_NAMES is True
+    assert ctx == [None, None]  # reset before and after the cscl_only scope
+    assert set(o.tables["metrics"].method) == {"baseline", "cscl_only", "exact_only"}
+
+
+def test_cscl_only_restores_on_error_and_fails_loudly(monkeypatch):
+    monkeypatch.setattr(config, "USE_LION_NAMES", True, raising=False)
+    monkeypatch.setattr(resolve, "set_context", lambda c: None, raising=False)
+    with pytest.raises(KeyError), evaluate.method_scope("cscl_only"):
+        assert config.USE_LION_NAMES is False
+        raise KeyError("x")
+    assert config.USE_LION_NAMES is True
+    monkeypatch.delattr(resolve, "set_context")
+    with pytest.raises(RuntimeError, match="set_context"), evaluate.method_scope("cscl_only"):
+        pass
+    monkeypatch.delattr(config, "USE_LION_NAMES")
+    monkeypatch.setattr(resolve, "set_context", lambda c: None, raising=False)
+    with pytest.raises(RuntimeError, match="USE_LION_NAMES"), evaluate.method_scope("cscl_only"):
+        pass
+    with evaluate.method_scope("baseline"):  # other methods never touch the switch
+        pass
+
+
+def test_lion_info_reads_newest_meta(tmp_path):
+    for ts, ver in (("20261215T001020Z", "26b"), ("20261215T001321Z", "26c")):
+        d = tmp_path / "lion" / f"snapshot={ts}"
+        d.mkdir(parents=True)
+        (d / "_meta.json").write_text(f'{{"lion_version": "{ver}", "zip_sha256": "abc{ver}"}}')
+    li = evaluate.lion_info(tmp_path)
+    assert li["version"] == "26c" and li["snapshot"] == "snapshot=20261215T001321Z"
+    assert li["sha256"] == "abc26c" and li["present"]
+    assert not evaluate.lion_info(tmp_path / "none")["present"]
 
 
 def test_ambiguity_audit(out):
@@ -346,6 +395,9 @@ def test_caveat_in_summary_and_headline(out, mode):
     assert ("TUNING" in text.splitlines()[0]) == (mode == "tuning")
     assert ("no ground truth: not an accuracy figure" in text) == (mode == "final")
     assert text.count("exact_only") >= 2  # baseline and exact_only are in the tables
+    assert "cscl_only" in headline and "Alternate street names (LION)" in text
+    assert evaluate.LION_GATE_DECISION in text
+    assert "not curated aliases" in text
 
 
 def test_alias_provenance(tmp_path):
