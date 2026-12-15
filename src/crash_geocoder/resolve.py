@@ -33,7 +33,6 @@ from shapely import STRtree
 
 from crash_geocoder import candidates as cand
 from crash_geocoder import config, db
-from crash_geocoder.normalize import normalize
 
 INPUT_COLUMNS = ("collision_id", "borough", "on_street_name", "cross_street_name")
 FORBIDDEN_INPUT = ("latitude", "longitude", "location")
@@ -94,11 +93,6 @@ class _Name:
         return self._tree
 
 
-def _code_int(c) -> int:
-    c = str(c)
-    return int(c) if c.isdigit() else 0
-
-
 class Context:
     """Vocabulary plus the name -> segments index. Build once; reuse across geocode() calls."""
 
@@ -111,21 +105,33 @@ class Context:
         self._solve_cache: dict[tuple, _Solved] = {}
 
     @classmethod
-    def from_centerline(cls, centerline, vocab: pd.DataFrame | None = None) -> Context:
-        """centerline: GeoDataFrame with full_street_name, boroughcode, geometry (any CRS)."""
+    def from_centerline(cls, centerline, vocab: pd.DataFrame | None = None,
+                        table: pd.DataFrame | None = None) -> Context:
+        """centerline: GeoDataFrame with full_street_name, boroughcode, geometry (any CRS).
+
+        table: the name table from `candidates.build_name_table` (name, seg, code, ...), where
+        `seg` is the positional row of `centerline`. Default: CSCL names only. Names map to CSCL
+        geometry only; one segment can carry several names (LION alternates).
+        """
+        if table is None:
+            table, _ = cand.build_name_table(centerline)
         if vocab is None:
-            vocab = cand.build_vocabulary(centerline)
+            vocab = cand.vocabulary_from_table(table)
         g = centerline.to_crs(WORK_CRS) if centerline.crs is not None else centerline
-        uniq = g["full_street_name"].dropna().unique()
-        nm = {u: normalize(u) for u in uniq}
-        seg_name = g["full_street_name"].map(nm).to_numpy(object)
-        seg_code = np.array([_code_int(c) for c in g["boroughcode"]], np.int8)
-        parts, idx = shapely.get_parts(g.geometry.to_numpy(), return_index=True)
-        pname, pcode = seg_name[idx], seg_code[idx]
-        keep = pd.Series(pname).isin(set(vocab["name"])).to_numpy()
-        parts, pname, pcode = parts[keep], pname[keep], pcode[keep]
-        groups = pd.DataFrame({"n": pname}).groupby("n").indices
-        return cls(vocab, {n: (parts[i], pcode[i]) for n, i in groups.items()})
+        parts, pseg = shapely.get_parts(g.geometry.to_numpy(), return_index=True)
+        nseg = len(g)
+        cnt = np.bincount(pseg, minlength=nseg)
+        start = np.concatenate([[0], np.cumsum(cnt)[:-1]])
+        seg = table["seg"].to_numpy()
+        c = cnt[seg]
+        row = np.repeat(np.arange(len(table)), c)
+        within = np.arange(len(row)) - np.repeat(np.cumsum(c) - c, c)
+        part_idx = start[seg][row] + within
+        names = table["name"].to_numpy(object)[row]
+        codes = table["code"].to_numpy(np.int8)[row]
+        groups = pd.DataFrame({"n": names}).groupby("n").indices
+        lines = parts[part_idx]
+        return cls(vocab, {n: (lines[i], codes[i]) for n, i in groups.items()})
 
     def has(self, name: str) -> bool:
         return name in self._parts
@@ -203,18 +209,24 @@ def _near_points(Q: _Name, T: _Name) -> tuple:
 
 
 _context: Context | None = None
+_context_key: bool | None = None  # config.USE_LION_NAMES the context was built with
 
 
 def set_context(ctx: Context | None) -> None:
     """Inject a context (tests use tiny centerlines). None resets to lazy default loading."""
-    global _context
+    global _context, _context_key
     _context = ctx
+    _context_key = None
 
 
 def get_context() -> Context:
-    global _context
+    global _context, _context_key
+    if _context is not None and _context_key is not None and _context_key != config.USE_LION_NAMES:
+        _context = None  # the LION switch changed: rebuild
     if _context is None:
-        _context = Context.from_centerline(db.load_centerline(), cand.load_vocabulary())
+        vocab, table = cand.load_name_index()
+        _context = Context.from_centerline(db.load_centerline(), vocab, table)
+        _context_key = config.USE_LION_NAMES
     return _context
 
 

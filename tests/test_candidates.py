@@ -51,9 +51,11 @@ def test_exact_hit():
 
 
 def test_alias_hit():
-    m = one("FDR DRIVE")  # alias FDR DR -> FRANKLIN D ROOSEVELT DR
-    assert m.exact and m.canonical == "FRANKLIN D ROOSEVELT DR"
-    assert [c.name for c in C.accept(m)] == ["FRANKLIN D ROOSEVELT DR"]
+    v = vocab_of(("FOREST PARK DR", "4"), ("GOWANUS EXPY", "3"))
+    m = one("FOREST PARK DRIVE EAST", v)  # alias FOREST PARK DR E -> FOREST PARK DR (invalid rows)
+    assert m.exact and m.canonical == "FOREST PARK DR"
+    assert [c.name for c in C.accept(m)] == ["FOREST PARK DR"]
+    assert one("Gowanus Ramp", v).exact
 
 
 def test_typo_hit_fuzzy():
@@ -206,14 +208,15 @@ needs_data = pytest.mark.skipif(
     or not list(config.RAW_DIR.glob("centerline/snapshot=*/_SUCCESS")),
     reason="no crash batch or centerline snapshot under data/raw")
 
-REAL_STRINGS = ["FLATBUSH AVENUE", "FDR DRIVE", "VANDERVORT AVENUE", "VANCORTLANDT PARK WEST",
-                "WHITEPLAINS ROAD", "KEW GARDEN ROAD", "Dead end", "TRIBOROUGH BRIDGE",
+REAL_STRINGS = ["FLATBUSH AVENUE", "FOREST PARK DRIVE EAST", "VANDERVORT AVENUE", "VANCORTLANDT PARK WEST",
+                "WHITEPLAINS ROAD", "KEW GARDEN ROAD", "Dead end",
                 "HUTCHINSON RVR PKWY ET 2 A SB", "FLATBUSH AVENUE EXT"]
 
 
 @pytest.fixture(scope="module")
 def real_vocab():
-    return C.load_vocabulary(cache=False)
+    # CSCL-only: the typo examples below are exact LION alternates when LION names are on
+    return C.load_vocabulary(cache=False, use_lion=False)
 
 
 @needs_data
@@ -248,9 +251,7 @@ def test_real_vocabulary_properties(real_vocab):
 def test_real_matches(real_vocab):
     m = C.match_strings(REAL_STRINGS, real_vocab)
     assert m["FLATBUSH AVENUE"].exact
-    assert m["TRIBOROUGH BRIDGE"].exact  # via alias -> ROBERT F KENNEDY BRG
-    assert [c.name for c in C.accept(m["TRIBOROUGH BRIDGE"])] == ["ROBERT F KENNEDY BRG"]
-    assert m["FDR DRIVE"].canonical == "FRANKLIN D ROOSEVELT DR" and m["FDR DRIVE"].exact
+    assert m["FOREST PARK DRIVE EAST"].canonical == "FOREST PARK DR" and m["FOREST PARK DRIVE EAST"].exact
     assert [c.name for c in C.accept(m["VANDERVORT AVENUE"])] == ["VANDERVOORT AVE"]
     assert [c.name for c in C.accept(m["WHITEPLAINS ROAD"])] == ["WHITE PLAINS RD"]
     assert [c.name for c in C.accept(m["KEW GARDEN ROAD"])] == ["KEW GARDENS RD"]
@@ -267,7 +268,139 @@ def test_real_matches(real_vocab):
 @needs_data
 def test_vocabulary_cache_roundtrip(tmp_path, real_vocab):
     a = C.load_vocabulary(cache=True, interim=tmp_path)
-    assert list(tmp_path.glob("vocab_*.parquet"))
+    assert list(tmp_path.glob("names_*.parquet"))
     b = C.load_vocabulary(cache=True, interim=tmp_path)
     pd.testing.assert_frame_equal(a, b)
-    pd.testing.assert_frame_equal(a, real_vocab)
+    pd.testing.assert_frame_equal(C.load_vocabulary(cache=True, interim=tmp_path,
+                                                    use_lion=False), real_vocab)
+    assert len(list(tmp_path.glob("names_*.parquet"))) == 2  # the switch is part of the key
+
+
+@needs_data
+def test_real_lion_vocabulary_adds_names(real_vocab):
+    v = C.load_vocabulary(cache=False, use_lion=True)
+    assert len(v) > len(real_vocab) and set(real_vocab["name"]) <= set(v["name"])
+    assert set(v["name_source"]) == set(C.NAME_SOURCES)
+    assert (real_vocab["name_source"] == "cscl").all()
+    row = v[v["name"] == "6 AVE"].iloc[0]
+    assert {"1", "3", "4"} <= set(row["boroughcodes"])  # Manhattan via AVE OF THE AMERICAS
+    assert row["name_source"] == "cscl"  # strongest source wins
+    m = C.match_strings(["VANDERVORT AVENUE"], v)["VANDERVORT AVENUE"]
+    assert m.exact  # a LION alternate spelling
+
+
+# ------------------------------------------------------------------ LION names (synthetic)
+def cl(*rows):
+    """rows: (official name, boroughcode, physicalid)."""
+    return pd.DataFrame(rows, columns=["full_street_name", "boroughcode", "physicalid"])
+
+
+def li(*rows):
+    """rows: (physical_id, name, name_type)."""
+    return pd.DataFrame(rows, columns=["physical_id", "name", "name_type"])
+
+
+CENTER = cl(("AVE OF THE AMERICAS", "1", "10"), ("AVE OF THE AMERICAS", "1", "10"),
+            ("6 AVE", "3", "20"), ("EXIT ST", "2", "30"), ("UNNAMED ST", "1", "40"),
+            ("W  24 ST", "1", "50"))
+
+
+def test_lion_alternate_attaches_only_to_joined_segments():
+    lion = li(("10", "6 AVENUE", "alternate"), ("10", "AVENUE OF THE AMERICAS", "primary"),
+              ("20", "6 AVENUE", "primary"), ("99", "NO SUCH WAY", "alternate"))
+    table, stats = C.build_name_table(CENTER, lion)
+    t = table[table["name"] == "6 AVE"]
+    assert sorted(t["seg"]) == [0, 1, 2]  # CSCL segs 0, 1 (physicalid 10) and 2 (physicalid 20)
+    assert t.set_index("seg")["src"].to_dict() == {0: 2, 1: 2, 2: 0}  # strongest source per seg
+    assert "NO SUCH WAY" not in set(table["name"])  # physical_id with no CSCL segment
+    v = C.vocabulary_from_table(table)
+    r = v[v["name"] == "6 AVE"].iloc[0]
+    assert r["boroughcodes"] == ("1", "3") and r["n_segments"] == 3
+    assert r["name_source"] == "cscl"
+    assert v[v["name"] == "AVE OF THE AMERICAS"].iloc[0]["boroughcodes"] == ("1",)
+    assert stats["lion_rows_joined"] == 5  # 2 LION rows x 2 segs + 1; physical_id 99 does not join
+
+
+def test_lion_off_is_cscl_only():
+    lion = li(("10", "6 AVENUE", "alternate"))
+    off = C.build_vocabulary(CENTER)
+    assert off.equals(C.build_vocabulary(CENTER, None))
+    assert (off["name_source"] == "cscl").all()
+    assert off[off["name"] == "6 AVE"].iloc[0]["boroughcodes"] == ("3",)
+    on = C.build_vocabulary(CENTER, lion)
+    assert on[on["name"] == "6 AVE"].iloc[0]["boroughcodes"] == ("1", "3")
+
+
+def test_name_source_strength():
+    lion = li(("50", "WEST 24 STREET", "primary"), ("50", "TWENTY FOUR ST", "alternate"),
+              ("30", "WEST 24 STREET", "alternate"))
+    v = C.build_vocabulary(CENTER, lion).set_index("name")
+    assert v.loc["W 24 ST", "name_source"] == "cscl"
+    assert v.loc["TWENTY FOUR ST", "name_source"] == "lion_alt"
+    lion = li(("50", "OLD 24 WAY", "primary"), ("50", "OLD 24 WAY", "alternate"))
+    assert C.build_vocabulary(CENTER, lion).set_index("name").loc["OLD 24 WAY", "name_source"] \
+        == "lion_primary"
+
+
+def test_lion_hygiene_drops():
+    lion = li(
+        ("10", "1 AVENUE NORTHBOUND ROADBED", "alternate"),   # roadbed artifact
+        ("10", "1 X RT NORTH", "alternate"),                  # route artifact
+        ("10", "130 PLACE SB EXIT I 678", "alternate"),       # ramp artifact
+        ("10", "AB", "alternate"),                            # 2 characters
+        ("10", "ALLEY", "alternate"),                         # generic
+        ("10", " . ", "alternate"),                           # empty after normalize
+        ("10", "I 678", "alternate"),                         # kept: a real highway name
+        ("10", "DRUMGOOLE ROAD", "alternate"),                # kept
+        ("20", "EXIT STREET", "alternate"),                   # CSCL carries EXIT ST: kept
+        ("99", "ALTERNATE ONLY WAY", "alternate"),
+        (None, "NO PHYSICAL ID", "primary"),
+    )
+    table, stats = C.build_name_table(CENTER, lion)
+    names = set(table["name"])
+    assert not names & {"1 AVE NB ROADBED", "1 AVE NORTHBOUND ROADBED", "1 X RT N", "AB", "ALLEY"}
+    assert not any(C.lion_name_artifact(n) for n in names - {"EXIT ST"})
+    assert {"I 678", "DRUMGOOLE RD", "EXIT ST"} <= names
+    assert "NO PHYSICAL ID" not in names
+    assert stats["lion_names_artifact"] == 3 and stats["lion_names_short"] == 1
+    assert stats["lion_names_empty_or_generic"] == 2
+
+
+def test_short_lion_name_kept_when_cscl_has_it():
+    cen = cl(("AB", "1", "10"), ("MAIN ST", "1", "11"))
+    lion = li(("11", "AB", "alternate"))
+    table, _ = C.build_name_table(cen, lion)
+    assert sorted(table[table["name"] == "AB"]["seg"]) == [0, 1]
+
+
+def test_cache_key_includes_snapshots_and_switch(tmp_path):
+    def root(cscl, lion):
+        r = tmp_path / f"{cscl}-{lion}"
+        (r / "centerline" / f"snapshot={cscl}").mkdir(parents=True, exist_ok=True)
+        (r / "centerline" / f"snapshot={cscl}" / "_SUCCESS").write_text("")
+        if lion:
+            (r / "lion" / f"snapshot={lion}").mkdir(parents=True, exist_ok=True)
+            (r / "lion" / f"snapshot={lion}" / "_SUCCESS").write_text("")
+        return r
+
+    out = tmp_path / "interim"
+    a = C.name_index_path(root("C1", "L1"), out, True)
+    assert a != C.name_index_path(root("C1", "L2"), out, True)   # LION snapshot
+    assert a != C.name_index_path(root("C2", "L1"), out, True)   # CSCL snapshot
+    assert a != C.name_index_path(root("C1", "L1"), out, False)  # switch
+    assert C.name_index_path(root("C1", "L1"), out, False) == C.name_index_path(
+        root("C1", "L2"), out, False)  # switch off ignores the LION snapshot
+    assert C.name_index_path(tmp_path / "empty", out, True) is None
+
+
+def test_no_alternate_filtering_beyond_basic_hygiene():
+    # a long alternate list and a self-listing segment keep all their (clean) alternates
+    junk = [("50", f"JUNK {i} WAY", "alternate") for i in range(15)]
+    lion = li(*junk, ("50", "WEST 24 STREET", "primary"), ("50", "WEST 24 STREET", "alternate"),
+              ("10", "6 AVENUE", "alternate"))
+    table, stats = C.build_name_table(CENTER, lion)
+    names = set(table["name"])
+    assert {f"JUNK {i} WAY" for i in range(15)} <= names and "6 AVE" in names
+    assert not any(k for k in stats if "filter" in k or "crowded" in k)
+    import inspect
+    assert list(inspect.signature(C.build_name_table).parameters) == ["centerline", "lion"]

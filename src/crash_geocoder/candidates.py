@@ -35,6 +35,7 @@ candidate needs score >= MIN_SCORE and score >= best - TIE_BAND. With a known bo
 best score in that borough scope.
 """
 
+import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -73,47 +74,144 @@ class StringMatch:
 
 
 # ------------------------------------------------------------------ vocabulary
-def build_vocabulary(centerline: pd.DataFrame) -> pd.DataFrame:
-    """One row per canonical name: name, boroughcodes (sorted tuple), n_segments, official_names."""
-    df = pd.DataFrame({
-        "official": centerline["full_street_name"],
-        "boroughcode": centerline["boroughcode"].astype(str),
-    }).dropna()
-    df["name"] = df["official"].map(normalize)
+# Name table: one row per (canonical name, CSCL segment that carries it). The geometry always
+# stays CSCL; LION only adds names (primary and alternate) to CSCL segments joined by physicalid.
+# A CSCL segment can therefore carry several canonical names, and a name can span boroughs
+# (`6 AVE` = Brooklyn/Queens 6 AVE segments plus the Manhattan AVE OF THE AMERICAS segments).
+NAME_SOURCES = ("cscl", "lion_primary", "lion_alt")  # strongest first; src column is the index
+TABLE_COLUMNS = ["name", "seg", "code", "src", "official"]
+NAME_INDEX_VERSION = 6  # bump when the hygiene rules or table layout change (part of cache key)
+VOCAB_COLUMNS = ["name", "boroughcodes", "n_segments", "official_names", "name_source"]
+
+# Hygiene: LION-only names containing these tokens are roadbed/ramp artifacts, e.g.
+# `1 AVENUE NORTHBOUND ROADBED`, `130 PLACE SB EXIT I 678`, `BRUCKNER BLVD OUTER EB RB`,
+# `1 X RT NORTH`. They multiply the vocabulary (about half of the LION-only names) without adding
+# a street a crash string would name, and they crowd fuzzy matching. Names that CSCL itself
+# carries are never dropped, whatever they contain.
+ARTIFACT_TOKENS = frozenset({"ROADBED", "ENTRANCE", "ENTRY", "EXIT", "EXITS", "EN", "ET", "RB"})
+_X_ROUTE = re.compile(r"\bX RTE?\b")
+MIN_NAME_LEN = 3  # LION names of 2 characters or fewer are dropped (route letters)
+
+
+def lion_name_artifact(name: str) -> bool:
+    return bool(ARTIFACT_TOKENS.intersection(name.split())) or bool(_X_ROUTE.search(name))
+
+
+def _code_int(c) -> int:
+    c = str(c)
+    return int(c) if c.isdigit() else 0
+
+
+def build_name_table(centerline: pd.DataFrame, lion: pd.DataFrame | None = None
+                     ) -> tuple[pd.DataFrame, dict]:
+    """(table, stats). `seg` is the positional row of `centerline`. lion=None means CSCL only.
+
+    lion: rows with physical_id, name, name_type ('primary' / 'alternate'); joined to the
+    centerline column `physicalid`. Rows without physical_id are dropped.
+
+    Hygiene (always on) drops LION-only names that are empty or generic, shorter than MIN_NAME_LEN,
+    or roadbed/ramp artifacts; names CSCL itself carries are never dropped. No other filtering:
+    on dev and era_dev, filters on alternates (crowded lists, self-listing, nearby namesakes) lost
+    accuracy against the unfiltered LION names once the ingest join was fixed.
+    """
     generic = {normalize(g) for g in config.GENERIC_NAMES}
-    df = df[(df["name"] != "") & ~df["name"].isin(generic)]
-    g = df.groupby("name", sort=True)
+    official = centerline["full_street_name"].to_numpy(object)
+    uniq = pd.unique(centerline["full_street_name"].dropna())
+    nm = {u: normalize(u) for u in uniq}
+    name = centerline["full_street_name"].map(nm).to_numpy(object)
+    code = np.array([_code_int(c) for c in centerline["boroughcode"]], np.int8)
+    seg = np.flatnonzero(centerline["full_street_name"].notna().to_numpy())
+    base = pd.DataFrame({"name": name[seg], "seg": seg.astype(np.int32), "code": code[seg],
+                         "src": np.int8(0), "official": official[seg]})
+    base = base[(base["name"] != "") & ~base["name"].isin(generic)]
+    stats: dict = {"cscl_names": int(base["name"].nunique())}
+    if lion is None:
+        table = base
+    else:
+        cscl_names = set(base["name"])
+        l = lion[lion["physical_id"].notna()][["physical_id", "name", "name_type"]]
+        l = l.drop_duplicates()
+        stats["lion_rows_with_physical_id"] = len(l)
+        l = l.assign(norm=l["name"].map({u: normalize(u) for u in l["name"].unique()}))
+        known = l["norm"].isin(cscl_names)
+        empty = (l["norm"] == "") | l["norm"].isin(generic)
+        short = (l["norm"].str.len() < MIN_NAME_LEN) & ~known & ~empty
+        art = pd.Series([lion_name_artifact(n) for n in l["norm"]], index=l.index) & ~known \
+            & ~empty & ~short
+        stats["lion_names_empty_or_generic"] = int(l.loc[empty, "norm"].nunique())
+        stats["lion_names_short"] = int(l.loc[short, "norm"].nunique())
+        stats["lion_names_artifact"] = int(l.loc[art, "norm"].nunique())
+        l = l[~(empty | short | art)]
+        ids = pd.DataFrame({"physical_id": centerline["physicalid"].astype(str).to_numpy(),
+                            "seg": np.arange(len(centerline), dtype=np.int32)})
+        m = l.merge(ids, on="physical_id")
+        stats["lion_rows_joined"] = len(m)
+        lion_t = pd.DataFrame({
+            "name": m["norm"].to_numpy(), "seg": m["seg"].to_numpy(),
+            "code": code[m["seg"].to_numpy()],
+            "src": np.where(m["name_type"].eq("primary"), 1, 2).astype(np.int8),
+            "official": m["name"].to_numpy()})
+        table = pd.concat([base, lion_t], ignore_index=True)
+    table = (table.sort_values(["name", "seg", "src", "official"], kind="stable")
+             .drop_duplicates(["name", "seg"]).reset_index(drop=True))
+    table["src"] = table["src"].astype(np.int8)
+    return table[TABLE_COLUMNS], stats
+
+
+def vocabulary_from_table(table: pd.DataFrame) -> pd.DataFrame:
+    """One row per canonical name; boroughcodes and n_segments are over the attached segments."""
+    g = table.groupby("name", sort=True)
     out = pd.DataFrame({
-        "boroughcodes": g["boroughcode"].agg(lambda s: tuple(sorted(set(s)))),
+        "boroughcodes": g["code"].agg(lambda s: tuple(sorted({str(c) for c in s}))),
         "n_segments": g.size(),
         "official_names": g["official"].agg(lambda s: tuple(sorted(set(s)))),
+        "name_source": g["src"].min().map(dict(enumerate(NAME_SOURCES))),
     }).reset_index()
     return out[VOCAB_COLUMNS]
 
 
-def _snapshot_id(root: Path) -> str | None:
-    done = sorted(Path(root).glob("centerline/snapshot=*/_SUCCESS"))
+def build_vocabulary(centerline: pd.DataFrame, lion: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Vocabulary from a centerline (and optionally LION names). See `build_name_table`."""
+    return vocabulary_from_table(build_name_table(centerline, lion)[0])
+
+
+def _snapshot_id(root: Path, kind: str = "centerline") -> str | None:
+    done = sorted(Path(root).glob(f"{kind}/snapshot=*/_SUCCESS"))
     return done[-1].parent.name.split("=", 1)[1] if done else None
 
 
-def load_vocabulary(cache: bool = True, root: Path = config.RAW_DIR,
-                    interim: Path = config.INTERIM_DIR) -> pd.DataFrame:
-    """Vocabulary of the newest CSCL snapshot; cached as parquet in INTERIM_DIR per snapshot."""
+def name_index_path(root: Path, interim: Path, use_lion: bool) -> Path | None:
+    """Cache file. The key holds the CSCL snapshot, the LION snapshot, the switch and the version."""
     snap = _snapshot_id(root)
-    path = Path(interim) / f"vocab_{snap}.parquet" if snap else None
+    if snap is None:
+        return None
+    lion = (_snapshot_id(root, "lion") or "none") if use_lion else "off"
+    return Path(interim) / f"names_v{NAME_INDEX_VERSION}_{snap}_lion-{lion}.parquet"
+
+
+def load_name_index(cache: bool = True, root: Path = config.RAW_DIR,
+                    interim: Path = config.INTERIM_DIR, use_lion: bool | None = None
+                    ) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(vocab, name table) for the newest snapshots. use_lion=None reads config.USE_LION_NAMES."""
+    use_lion = config.USE_LION_NAMES if use_lion is None else use_lion
+    path = name_index_path(root, interim, use_lion)
     if cache and path is not None and path.exists():
-        v = pd.read_parquet(path)
-        for c in ("boroughcodes", "official_names"):
-            v[c] = v[c].map(tuple)
-        return v
-    v = build_vocabulary(db.load_centerline(root))
-    if cache and path is not None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        out = v.copy()
-        for c in ("boroughcodes", "official_names"):
-            out[c] = out[c].map(list)
-        out.to_parquet(path)
-    return v
+        table = pd.read_parquet(path)
+    else:
+        lion = None
+        if use_lion and _snapshot_id(root, "lion") is not None:
+            lion = db.load_lion(root)
+        table, _ = build_name_table(db.load_centerline(root), lion)
+        if cache and path is not None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            table.to_parquet(path)
+    return vocabulary_from_table(table), table
+
+
+def load_vocabulary(cache: bool = True, root: Path = config.RAW_DIR,
+                    interim: Path = config.INTERIM_DIR, use_lion: bool | None = None
+                    ) -> pd.DataFrame:
+    return load_name_index(cache, root, interim, use_lion)[0]
 
 
 def borough_code(label: str | None) -> str | None:

@@ -7,9 +7,11 @@ from crash_geocoder import config
 from crash_geocoder.normalize import (
     ALIAS_COLUMNS,
     ALIAS_SOURCES,
+    RETIRED_PATH,
     apply_aliases,
     load_alias_table,
     load_aliases,
+    load_retired_table,
     normalize,
 )
 
@@ -29,12 +31,12 @@ def test_columns(table):
 
 
 def test_not_empty_and_small(table):
-    assert 10 <= len(table) <= 500  # curated, dozens
+    assert 5 <= len(table) <= 500  # curated, dozens
 
 
 def test_source_allowed(table):
     assert set(table["source"]) <= set(ALIAS_SOURCES)
-    assert set(table["source"]) <= {"invalid"}  # step 2: invalid rows only
+    assert set(table["source"]) <= {"invalid", "dev", "era_dev"}
 
 
 def test_no_alias_maps_to_two_targets(table):
@@ -62,19 +64,19 @@ def test_no_chains(table):
 
 
 def test_apply_aliases():
-    assert apply_aliases("FDR DR") == "FRANKLIN D ROOSEVELT DR"
-    assert apply_aliases("FRANKLIN D ROOSEVELT DR") == "FRANKLIN D ROOSEVELT DR"
+    assert apply_aliases("GOWANUS") == "GOWANUS EXPY"
+    assert apply_aliases("GOWANUS EXPY") == "GOWANUS EXPY"
     assert apply_aliases("") == ""
     assert apply_aliases("X", {"X": "Y"}) == "Y"
 
 
 def test_alias_with_normalize_end_to_end():
     for raw, target in [
-        ("TRIBOROUGH BRIDGE", "ROBERT F KENNEDY BRG"),
-        ("FDR DRIVE", "FRANKLIN D ROOSEVELT DR"),
-        ("VERRAZANO BRIDGE UPPER", "VERRAZZANO BRG"),
-        ("VANWYCK EXPRESSWAY", "VAN WYCK EXPY"),
-        ("HORACE HARDING EXPRESSWAY", "HORACE HARDING EXPY"),  # exact match, no alias needed
+        ("Gowanus Ramp", "GOWANUS EXPY"),
+        ("FOREST PARK DRIVE EAST", "FOREST PARK DR"),
+        ("PROSPECT EXPRESSWAY EAST", "PROSPECT EXPY"),
+        ("MOSHOLU PARKWAY EXTENSION", "MOSHOLU PKWY"),
+        ("QUEENS MIDTOWN TUNNEL EXIT", "QUEENS MIDTOWN TUNL EXIT"),
     ]:
         assert apply_aliases(normalize(raw)) == target
 
@@ -83,14 +85,36 @@ def test_load_aliases_matches_table(table):
     assert load_aliases() == dict(zip(table["alias"], table["target"], strict=True))
 
 
+@pytest.fixture(scope="module")
+def lion_vocab_names():
+    from crash_geocoder import candidates
+    return set(candidates.load_vocabulary(use_lion=True)["name"])
+
+
 @needs_data
-def test_targets_exist_in_cscl_vocabulary(table):
-    from crash_geocoder import db
-    g = db.load_centerline()
-    vocab = {normalize(n) for n in g["full_street_name"].dropna().unique()}
-    missing = sorted(set(table["target"]) - vocab)
+def test_targets_exist_in_vocabulary(table, lion_vocab_names):
+    from crash_geocoder import candidates
+    cscl = set(candidates.load_vocabulary(use_lion=False)["name"])
+    missing = sorted(set(table["target"]) - lion_vocab_names)
     assert not missing, missing
-    assert not set(table["alias"]) & vocab  # an alias that already matches exactly is redundant
+    # an alias is applied before lookup, so it must not hide an exact name (CSCL or LION)
+    assert not set(table["alias"]) & lion_vocab_names
+    assert not set(table["alias"]) & cscl
+
+
+# ------------------------------------------------------------------ retired aliases
+def test_retired_table_shape():
+    r = load_retired_table()
+    assert list(r.columns) == [*ALIAS_COLUMNS, "retired"]
+    assert len(r) > 0 and r["retired"].str.startswith("covered by LION").all()
+    assert not set(r["alias"]) & set(load_alias_table()["alias"])  # nothing in both files
+    assert RETIRED_PATH.exists()
+
+
+@needs_data
+def test_retired_aliases_are_exact_lion_names(lion_vocab_names):
+    r = load_retired_table()
+    assert set(r["alias"]) <= lion_vocab_names
 
 
 @pytest.fixture(scope="module")
@@ -104,7 +128,8 @@ def con():
 
 @needs_data
 def test_example_collision_ids_belong_to_stated_source(table, con):
-    ids = table[["example_collision_id", "source"]].drop_duplicates()
+    both = pd.concat([table, load_retired_table()])
+    ids = both[["example_collision_id", "source"]].drop_duplicates()
     con.register("alias_examples", ids)
     rows = con.execute("""
         SELECT e.example_collision_id AS id, e.source, a.status, s.split
@@ -129,7 +154,7 @@ def test_example_collision_ids_belong_to_stated_source(table, con):
 @needs_data
 def test_example_row_contains_the_alias(table, con):
     """The example row names the alias (after normalize) in its on or cross street."""
-    ids = table[["alias", "example_collision_id"]]
+    ids = pd.concat([table, load_retired_table()])[["alias", "example_collision_id"]]
     con.register("alias_ids", ids)
     df = con.execute("""
         SELECT i.alias, a.on_street_name AS on_s, a.cross_street_name AS cross_s

@@ -38,6 +38,7 @@ from pathlib import Path
 import pandas as pd
 
 ALIAS_PATH = Path(__file__).parent / "data" / "street_aliases.csv"
+RETIRED_PATH = Path(__file__).parent / "data" / "street_aliases_retired.csv"  # provenance only
 
 # type words, applied at token index >= 1
 SUFFIXES = {
@@ -175,6 +176,13 @@ ALIAS_COLUMNS = ["alias", "target", "source", "evidence_n", "example_collision_i
 
 def load_alias_table(path: Path = ALIAS_PATH) -> pd.DataFrame:
     """The raw alias CSV as a DataFrame (all columns as strings except evidence_n)."""
+    df = pd.read_csv(path, dtype=str, keep_default_na=False)
+    df["evidence_n"] = df["evidence_n"].astype(int)
+    return df
+
+
+def load_retired_table(path: Path = RETIRED_PATH) -> pd.DataFrame:
+    """Aliases retired because LION names now cover them (same columns plus `retired`)."""
     df = pd.read_csv(path, dtype=str, keep_default_na=False)
     df["evidence_n"] = df["evidence_n"].astype(int)
     return df

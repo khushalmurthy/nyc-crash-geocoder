@@ -331,3 +331,66 @@ def test_vocabulary_matches_candidates_module():
     v = resolve.get_context().vocab
     assert list(v["name"]) == ["ELM ST", "OAK AVE"]
     assert cand.accept(cand.match_strings(["Elm Street"], v)["Elm Street"])[0].name == "ELM ST"
+
+
+# ------------------------------------------------------------------ LION names on CSCL geometry
+def lion_world(use_lion: bool):
+    """Manhattan AVE OF THE AMERICAS carries the LION alternate 6 AVENUE; Brooklyn has 6 AVE."""
+    def s(name, code, pid, *pts):
+        d = seg(name, code, *pts)
+        d["physicalid"] = pid
+        return d
+
+    segs = [
+        s("AVE OF THE AMERICAS", "1", "10", (0, 0), (0, 500)),
+        s("AVE OF THE AMERICAS", "1", "10", (0, 500), (0, 1000)),
+        s("W  24 ST", "1", "11", (-500, 500), (0, 500)),
+        s("W  24 ST", "1", "11", (0, 500), (500, 500)),
+        s("6 AVE", "3", "20", (20_000, 0), (20_000, 500)),
+        s("6 AVE", "3", "20", (20_000, 500), (20_000, 1000)),
+        s("9 ST", "3", "21", (19_500, 500), (20_000, 500)),
+        s("9 ST", "3", "21", (20_000, 500), (20_500, 500)),
+    ]
+    gdf = gpd.GeoDataFrame(segs, geometry="geometry", crs="EPSG:2263")
+    lion = pd.DataFrame([
+        ("10", "AVENUE OF THE AMERICAS", "primary"), ("10", "6 AVENUE", "alternate"),
+        ("11", "WEST 24 STREET", "primary"), ("20", "6 AVENUE", "primary"),
+        ("21", "9 STREET", "primary")], columns=["physical_id", "name", "name_type"])
+    table, _ = cand.build_name_table(gdf, lion if use_lion else None)
+    resolve.set_context(resolve.Context.from_centerline(gdf, table=table))
+
+
+def test_lion_alternate_resolves_on_manhattan_segment():
+    lion_world(True)
+    res, _ = run("6 AVENUE", "WEST 24 STREET")
+    r = res.iloc[0]
+    assert r.status == "resolved" and r.borough_inferred == "MANHATTAN" and r.method == "node"
+    _, lat = TO_LL.transform(X0, Y0 + 500)
+    assert r.latitude == pytest.approx(lat, abs=1e-6)
+    assert (r.on_match, r.cross_match) == ("6 AVE", "W 24 ST")
+
+
+def test_lion_same_name_resolves_on_brooklyn_segment():
+    lion_world(True)
+    r = run("6 AVE", "9 STREET")[0].iloc[0]
+    assert r.status == "resolved" and r.borough_inferred == "BROOKLYN"
+    _, lat = TO_LL.transform(X0 + 20_000, Y0 + 500)
+    assert r.latitude == pytest.approx(lat, abs=1e-6)
+    # with the borough known, the name's presence in that borough decides
+    assert run("6 AVE", "WEST 24 STREET", "BROOKLYN")[0].iloc[0].status == "no_candidate_in_borough"
+    assert run("6 AVE", "WEST 24 STREET", "MANHATTAN")[0].iloc[0].status == "resolved"
+
+
+def test_lion_switch_off_gives_cscl_only_behaviour():
+    lion_world(False)
+    assert run("6 AVE", "9 STREET")[0].iloc[0].status == "resolved"
+    r = run("6 AVE", "WEST 24 STREET")[0].iloc[0]
+    assert r.status == "no_intersection"  # 6 AVE exists only in Brooklyn without LION
+
+
+def test_alternate_does_not_move_geometry():
+    lion_world(True)
+    ctx = resolve.get_context()
+    n = ctx.name("6 AVE")
+    assert len(n.lines) == 4  # Brooklyn (2) + Manhattan (2) CSCL parts, nothing else
+    assert sorted(set(n.code.tolist())) == [1, 3]
