@@ -1,0 +1,13 @@
+split,condition,method,n,n_missing_alias_flag,pct_missing_alias_flag,n_highway_ramp_also_alias,n_far_over_1km,n_boundary_rescued
+era_test,borough_hidden,baseline,13044,6,0.046,5,17,3
+era_test,borough_hidden,cscl_only,13044,77,0.5903,64,16,3
+era_test,borough_hidden,exact_only,13044,6,0.046,5,17,3
+era_test,borough_recorded,baseline,13044,7,0.0537,5,16,2
+era_test,borough_recorded,cscl_only,13044,194,1.4873,65,15,2
+era_test,borough_recorded,exact_only,13044,7,0.0537,5,16,2
+test,borough_hidden,baseline,42547,30,0.0705,6,5,10
+test,borough_hidden,cscl_only,42547,208,0.4889,23,7,9
+test,borough_hidden,exact_only,42547,35,0.0823,9,5,10
+test,borough_recorded,baseline,42547,31,0.0729,6,5,8
+test,borough_recorded,cscl_only,42547,210,0.4936,23,7,7
+test,borough_recorded,exact_only,42547,35,0.0823,9,5,8
