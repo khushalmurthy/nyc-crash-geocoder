@@ -67,6 +67,10 @@ CLUSTER_M = 150.0        # single-linkage radius for grouping candidate intersec
 # precision flat; gains beyond it are small. multi_location gaps: median 228 m.
 NEAR_MISS_M = 30.0       # closest approach accepted as a low-confidence intersection
 
+# Add LION (2v4z-66xt) primary and alternate names to the candidate vocabulary, attached to the
+# CSCL segments they join to by physicalid. False = CSCL names only.
+USE_LION_NAMES = True
+
 # CSCL names that label a kind of segment rather than a street. All occur in all 5 boroughs
 # (probe of inkn-q76z snapshot 20261214T214635Z). Excluded from the candidate vocabulary.
 GENERIC_NAMES = (
