@@ -5,6 +5,7 @@ all: ingest audit test eval
 ingest:
 	uv run python -m crash_geocoder ingest
 	uv run python -m crash_geocoder ingest-centerline
+	uv run python -m crash_geocoder ingest-lion
 
 audit:
 	uv run python -m crash_geocoder audit

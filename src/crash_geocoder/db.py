@@ -5,6 +5,7 @@ from pathlib import Path
 
 import duckdb
 import geopandas as gpd
+import pandas as pd
 
 from crash_geocoder import config, schema
 
@@ -72,3 +73,11 @@ def load_centerline(root: Path = config.RAW_DIR) -> gpd.GeoDataFrame:
     if not done:
         raise FileNotFoundError(f"no completed centerline snapshot under {root}/centerline")
     return gpd.read_parquet(done[-1].parent / "centerline.parquet")
+
+
+def load_lion(root: Path = config.RAW_DIR) -> pd.DataFrame:
+    """Read the newest completed LION names snapshot: one row per (segment, name), no geometry."""
+    done = sorted(Path(root).glob("lion/snapshot=*/_SUCCESS"))
+    if not done:
+        raise FileNotFoundError(f"no completed LION snapshot under {root}/lion")
+    return pd.read_parquet(done[-1].parent / "lion_names.parquet")

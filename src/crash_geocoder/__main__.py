@@ -17,6 +17,7 @@ def main(argv: list[str] | None = None) -> int:
     ing.add_argument("--full", action="store_true", help="force a new bulk batch")
     cl = sub.add_parser("ingest-centerline", help="Snapshot street centerlines")
     cl.add_argument("--page-size", type=int, default=config.PAGE_SIZE)
+    sub.add_parser("ingest-lion", help="Download LION zip, build street-name table")
     au = sub.add_parser("audit", help="Coordinate audit")
     au.add_argument("--out", type=Path, default=None, help="write report here (preview; no CSVs)")
     ev = sub.add_parser("evaluate", help="Held-out evaluation (tuning run by default)")
@@ -42,6 +43,11 @@ def main(argv: list[str] | None = None) -> int:
         from crash_geocoder import ingest
 
         ingest.centerline_snapshot(page_size=args.page_size)
+        return 0
+    if args.command == "ingest-lion":
+        from crash_geocoder import ingest
+
+        ingest.lion_snapshot()
         return 0
     if args.command == "audit":
         from crash_geocoder import audit

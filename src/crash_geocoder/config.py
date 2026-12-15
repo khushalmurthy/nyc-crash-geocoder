@@ -13,6 +13,7 @@ REPORTS_DIR = REPO_ROOT / "reports"
 SOCRATA_DOMAIN = "data.cityofnewyork.us"
 CRASHES_ID = "h9gi-nx95"
 CENTERLINE_ID = "inkn-q76z"
+LION_ID = "2v4z-66xt"  # file/blob dataset (nyclion.zip), not SODA-queryable
 
 PAGE_SIZE = 50_000
 MAX_RETRIES = 6
