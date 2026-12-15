@@ -55,6 +55,8 @@ BOROUGH_CODES = {
 CANDIDATE_K = 5          # top-k official names kept per raw string
 MIN_SCORE = 85.0         # rapidfuzz score (0-100) a candidate needs to be accepted
 TIE_BAND = 3.0           # also accept candidates within this many points of the best score
+SCORE_FLOOR = 60.0       # scores below this are dropped; far below MIN_SCORE so a rejected
+                         # string still reports how close its best candidate was. Not tuned.
 
 # Resolution. Initial values; tune on dev/era_dev only.
 NODE_SNAP_FT = 1.0       # segment endpoints closer than this share a node (EPSG:2263 feet)
