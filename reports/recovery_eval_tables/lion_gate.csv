@@ -1,0 +1,5 @@
+split,condition,n_missing_alias,pct_missing_alias,n_highway_ramp_also_alias,threshold_pct,gate_exceeded
+era_test,borough_hidden,6,0.046,5,1.0,False
+era_test,borough_recorded,7,0.0537,5,1.0,False
+test,borough_hidden,30,0.0705,6,1.0,False
+test,borough_recorded,31,0.0729,6,1.0,False

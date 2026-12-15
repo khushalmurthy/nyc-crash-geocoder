@@ -1,0 +1,14 @@
+borough_present,status,reason,n,pct_of_group
+blank,ambiguous,multi_borough,133,0.1181
+blank,ambiguous,multi_location,7144,6.3453
+blank,ambiguous,multi_name,8,0.0071
+blank,no_candidate,,3007,2.6708
+blank,no_intersection,,8023,7.126
+blank,resolved,,93665,83.1934
+blank,same_street,,607,0.5391
+present,ambiguous,multi_location,47,0.1403
+present,no_candidate,,633,1.8901
+present,no_candidate_in_borough,,618,1.8453
+present,no_intersection,,420,1.2541
+present,resolved,,31690,94.6253
+present,same_street,,82,0.2448

@@ -1,0 +1,4 @@
+group,n,pct_lowercase,n_recognized_suffix,pct_long_suffix,pct_short_suffix,pct_both_exact,on_score_q25,on_score_q50,on_score_q75
+era_test,13044,0.0,12277,99.9919,0.0081,99.9003,100.0,100.0,100.0
+test,42547,0.0658,39949,3.7072,96.2928,99.5887,100.0,100.0,100.0
+invalid on+cross,146077,5.0309,132052,97.71,2.29,95.8467,100.0,100.0,100.0

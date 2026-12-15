@@ -1,17 +1,23 @@
 """Bulk and incremental ingest to raw Parquet. Raw values are stored as strings."""
 
+import hashlib
 import json
 import logging
 import os
+import re
+import shutil
 import tempfile
 import time
+import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import geopandas as gpd
+import httpx
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
+import pyogrio
 from shapely.geometry import shape
 
 from crash_geocoder import config, db, schema
@@ -248,6 +254,197 @@ def centerline_snapshot(client: SocrataClient | None = None, raw_dir: Path = con
         "null_full_street_name": null_name, "api": client.api_used,
         "duration_s": round(time.monotonic() - t0, 1),
     }
+    _write_json(snap / "_meta.json", record)
+    manifest = raw_dir / "_manifest.json"
+    entries = json.loads(manifest.read_text()) if manifest.exists() else []
+    _write_json(manifest, [*entries, record])
+    (snap / "_SUCCESS").write_text(pull_ts)
+    log.info("done: %s", record)
+    return record
+
+
+# -- LION snapshot (zip blob; not SODA-queryable) -----------------------------------------
+LION_ZIP_NAME = "nyclion.zip"
+MAX_LION_BYTES = 200 * 1024 * 1024
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def lion_blob_info(http: httpx.Client) -> dict:
+    """Blob id, size, name and modified time from the view metadata."""
+    url = f"https://{config.SOCRATA_DOMAIN}/api/views/{config.LION_ID}.json"
+    r = http.get(url, timeout=30)
+    r.raise_for_status()
+    v = r.json()
+    if not v.get("blobId"):
+        raise RuntimeError(f"{config.LION_ID} has no blobId; not a file dataset")
+    return {"blob_id": v["blobId"], "blob_filename": v.get("blobFilename", LION_ZIP_NAME),
+            "blob_size": v.get("blobFileSize"), "view_last_modified": v.get("viewLastModified"),
+            "description": v.get("description", "")}
+
+
+def download_lion_zip(dest_dir: Path, http: httpx.Client | None = None) -> dict:
+    """Stream the LION zip into an empty dir. Returns url, size, sha256 and view metadata."""
+    http = http or httpx.Client(follow_redirects=True, timeout=120)
+    info = lion_blob_info(http)
+    if info["blob_size"] and info["blob_size"] > MAX_LION_BYTES:
+        raise RuntimeError(f"LION blob is {info['blob_size']} bytes, over the {MAX_LION_BYTES} cap")
+    dest_dir.mkdir(parents=True)
+    url = (f"https://{config.SOCRATA_DOMAIN}/api/views/{config.LION_ID}/files/{info['blob_id']}"
+           f"?download=true&filename={LION_ZIP_NAME}")
+    path = dest_dir / LION_ZIP_NAME
+    size = 0
+    with http.stream("GET", url) as r:  # no token: public blob, token would leak to the S3 redirect
+        r.raise_for_status()
+        with path.open("wb") as f:
+            for chunk in r.iter_bytes(1 << 20):
+                size += len(chunk)
+                if size > MAX_LION_BYTES:
+                    raise RuntimeError("LION download exceeded the size cap")
+                f.write(chunk)
+    if info["blob_size"] and size != info["blob_size"]:
+        raise RuntimeError(f"downloaded {size} bytes, metadata says {info['blob_size']}")
+    return {"url": url, "bytes": size, "sha256": _sha256(path), "path": str(path), **info}
+
+
+LION_GDB_MEMBER = "lion/lion.gdb/"
+MAX_LION_UNPACKED = 1024 * 1024 * 1024
+LION_SEG_COLS = ["Street", "SegmentTyp", "FeatureTyp", "StreetCode", "SegmentID", "LBoro", "RBoro",
+                 "PhysicalID", "Join_ID", "SpecAddr"]
+LION_NAME_COLS = ["physical_id", "segment_id", "join_id", "name", "name_type", "borough_code",
+                  "l_boro", "r_boro", "street_code", "segment_type", "feature_type",
+                  "p_dir", "p_type", "s_name", "s_type", "s_dir"]
+
+
+def safe_extract_gdb(zip_path: Path, dest: Path, member_prefix: str = LION_GDB_MEMBER) -> Path:
+    """Extract only `member_prefix` entries. Refuses the whole archive on zip-slip or symlinks."""
+    dest.mkdir(parents=True, exist_ok=True)
+    root = dest.resolve()
+    with zipfile.ZipFile(zip_path) as z:
+        infos = z.infolist()
+        for i in infos:
+            n = i.filename
+            parts = n.replace("\\", "/").split("/")
+            if n.startswith(("/", "\\")) or ".." in parts or (len(n) > 1 and n[1] == ":"):
+                raise RuntimeError(f"unsafe path in zip, refusing archive: {n!r}")
+            if ((i.external_attr >> 16) & 0o170000) == 0o120000:
+                raise RuntimeError(f"symlink in zip, refusing archive: {n!r}")
+        wanted = [i for i in infos if i.filename.startswith(member_prefix) and not i.is_dir()]
+        if not wanted:
+            raise RuntimeError(f"no entries under {member_prefix} in {zip_path.name}")
+        if sum(i.file_size for i in wanted) > MAX_LION_UNPACKED:
+            raise RuntimeError("zip members unpack to more than the size cap")
+        for i in wanted:
+            target = (root / i.filename).resolve()
+            if not target.is_relative_to(root):
+                raise RuntimeError(f"unsafe path in zip, refusing archive: {i.filename!r}")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with z.open(i) as src, target.open("wb") as out:
+                shutil.copyfileobj(src, out)
+    return root / member_prefix.rstrip("/")
+
+
+def build_lion_names(segments: pd.DataFrame, altnames: pd.DataFrame) -> pd.DataFrame:
+    """One row per (physical_id, segment_id, name). LION `Street` is 'primary'; `altnames` rows
+    sharing the segment's Join_ID (whitespace-stripped) that differ from it are 'alternate'.
+
+    Only street-level Join_IDs get alternates: rows whose `SpecAddr` is blank (13-char IDs =
+    borough + 5-digit code + 4 LGCs, one street per ID). Special-address rows (SpecAddr A, B, V,
+    X, ...) have 15-char IDs ending in the SpecAddr letter, built from SAFStreetCode, and one ID
+    is shared by many unrelated streets (up to 63), so their altnames rows would attach other
+    streets' names (e.g. WEST 212 STREET onto WEST 27 STREET). Their primary name is kept."""
+    s = segments.copy()
+    s["jid"] = s["Join_ID"].str.strip()
+    s["physical_id"] = s["PhysicalID"].astype("Int64").astype("string")
+    s["borough_code"] = s["LBoro"].fillna(s["RBoro"]).astype("Int64").astype("string")
+    base = pd.DataFrame({
+        "physical_id": s["physical_id"], "segment_id": s["SegmentID"], "join_id": s["jid"],
+        "borough_code": s["borough_code"],
+        "l_boro": s["LBoro"].astype("Int64").astype("string"),
+        "r_boro": s["RBoro"].astype("Int64").astype("string"),
+        "street_code": s["StreetCode"], "segment_type": s["SegmentTyp"],
+        "feature_type": s["FeatureTyp"]})
+    prim = base.assign(name=s["Street"].str.strip(), name_type="primary")
+    a = altnames.copy()
+    a["jid"] = a["Join_ID"].str.strip()
+    a["name"] = a["Street"].str.strip()
+    a = a.rename(columns={"PDir": "p_dir", "PType": "p_type", "SName": "s_name", "SType": "s_type",
+                          "SDir": "s_dir"})[["jid", "name", "p_dir", "p_type", "s_name", "s_type",
+                                             "s_dir"]].drop_duplicates(["jid", "name"])
+    street_level = s["SpecAddr"].isna() | (s["SpecAddr"].str.strip() == "")
+    alt = base[street_level.to_numpy()].merge(
+        a, left_on="join_id", right_on="jid", how="inner").drop(columns="jid")
+    alt = alt[alt["name"] != alt["join_id"].map(dict(zip(s["jid"], s["Street"].str.strip())))]
+    alt = alt[alt["name"].notna() & (alt["name"] != "")].assign(name_type="alternate")
+    out = pd.concat([prim, alt], ignore_index=True)
+    for c in LION_NAME_COLS:
+        if c not in out:
+            out[c] = pd.NA
+    out = out[LION_NAME_COLS].drop_duplicates(["physical_id", "segment_id", "name", "name_type"])
+    return out.reset_index(drop=True)
+
+
+def _unfinished_lion_snapshot(root: Path) -> Path | None:
+    for d in sorted(root.glob("snapshot=*"), reverse=True):
+        if (d / "_SUCCESS").exists():
+            continue
+        dl = d / "download" / "_download.json"
+        zp = d / "download" / LION_ZIP_NAME
+        if dl.exists() and zp.exists() and _sha256(zp) == json.loads(dl.read_text())["sha256"]:
+            return d
+    return None
+
+
+def lion_snapshot(http: httpx.Client | None = None, raw_dir: Path = config.RAW_DIR) -> dict:
+    """Download nyclion.zip, parse lion + altnames layers, write lion_names.parquet.
+    Reuses a verified, unfinished download from an earlier interrupted run."""
+    root = raw_dir / "lion"
+    root.mkdir(parents=True, exist_ok=True)
+    t0 = time.monotonic()
+    snap = _unfinished_lion_snapshot(root)
+    if snap:
+        dl = json.loads((snap / "download" / "_download.json").read_text())
+        log.info("reusing verified download in %s", snap.name)
+    else:
+        pull_ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        snap = root / f"snapshot={pull_ts}"
+        dl = download_lion_zip(snap / "download", http)
+        dl["description"] = dl.get("description", "")
+        _write_json(snap / "download" / "_download.json", dl)
+    pull_ts = snap.name.split("=", 1)[1]
+    m = re.search(r"Current version:\s*(\w+)", dl.get("description", ""))
+    zip_path = snap / "download" / LION_ZIP_NAME
+    extracted = snap / "download" / "extracted"
+    shutil.rmtree(extracted, ignore_errors=True)
+    gdb = safe_extract_gdb(zip_path, extracted)
+    n_seg = int(pyogrio.read_info(gdb, layer="lion")["features"])
+    n_alt = int(pyogrio.read_info(gdb, layer="altnames")["features"])
+    segs = pyogrio.read_dataframe(gdb, layer="lion", columns=LION_SEG_COLS, read_geometry=False)
+    alts = pyogrio.read_dataframe(gdb, layer="altnames", read_geometry=False)
+    if len(segs) != n_seg or len(alts) != n_alt:
+        raise RuntimeError(f"row count mismatch: read {len(segs)}/{len(alts)} vs layer "
+                           f"{n_seg}/{n_alt}")
+    names = build_lion_names(segs, alts)
+    if names.empty:
+        raise RuntimeError("LION parse produced no rows")
+    names.to_parquet(snap / "lion_names.parquet", index=False)
+    record = {
+        "pull_ts": pull_ts, "dataset": config.LION_ID, "mode": "snapshot", "rows": len(names),
+        "lion_segments": n_seg, "altnames_rows": n_alt,
+        "distinct_names": int(names["name"].nunique()),
+        "name_types": {k: int(v) for k, v in names["name_type"].value_counts().items()},
+        "lion_version": m.group(1) if m else None,
+        "view_last_modified": dl.get("view_last_modified"), "url": dl["url"],
+        "zip_bytes": dl["bytes"], "zip_sha256": dl["sha256"], "api": "blob-download",
+        "duration_s": round(time.monotonic() - t0, 1),
+    }
+    shutil.rmtree(extracted)  # keep the zip, drop the extracted geodatabase
     _write_json(snap / "_meta.json", record)
     manifest = raw_dir / "_manifest.json"
     entries = json.loads(manifest.read_text()) if manifest.exists() else []
