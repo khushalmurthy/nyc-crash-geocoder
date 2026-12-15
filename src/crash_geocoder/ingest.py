@@ -316,7 +316,7 @@ def download_lion_zip(dest_dir: Path, http: httpx.Client | None = None) -> dict:
 LION_GDB_MEMBER = "lion/lion.gdb/"
 MAX_LION_UNPACKED = 1024 * 1024 * 1024
 LION_SEG_COLS = ["Street", "SegmentTyp", "FeatureTyp", "StreetCode", "SegmentID", "LBoro", "RBoro",
-                 "PhysicalID", "Join_ID"]
+                 "PhysicalID", "Join_ID", "SpecAddr"]
 LION_NAME_COLS = ["physical_id", "segment_id", "join_id", "name", "name_type", "borough_code",
                   "l_boro", "r_boro", "street_code", "segment_type", "feature_type",
                   "p_dir", "p_type", "s_name", "s_type", "s_dir"]
@@ -352,7 +352,13 @@ def safe_extract_gdb(zip_path: Path, dest: Path, member_prefix: str = LION_GDB_M
 
 def build_lion_names(segments: pd.DataFrame, altnames: pd.DataFrame) -> pd.DataFrame:
     """One row per (physical_id, segment_id, name). LION `Street` is 'primary'; `altnames` rows
-    sharing the segment's Join_ID (whitespace-stripped) that differ from it are 'alternate'."""
+    sharing the segment's Join_ID (whitespace-stripped) that differ from it are 'alternate'.
+
+    Only street-level Join_IDs get alternates: rows whose `SpecAddr` is blank (13-char IDs =
+    borough + 5-digit code + 4 LGCs, one street per ID). Special-address rows (SpecAddr A, B, V,
+    X, ...) have 15-char IDs ending in the SpecAddr letter, built from SAFStreetCode, and one ID
+    is shared by many unrelated streets (up to 63), so their altnames rows would attach other
+    streets' names (e.g. WEST 212 STREET onto WEST 27 STREET). Their primary name is kept."""
     s = segments.copy()
     s["jid"] = s["Join_ID"].str.strip()
     s["physical_id"] = s["PhysicalID"].astype("Int64").astype("string")
@@ -371,7 +377,9 @@ def build_lion_names(segments: pd.DataFrame, altnames: pd.DataFrame) -> pd.DataF
     a = a.rename(columns={"PDir": "p_dir", "PType": "p_type", "SName": "s_name", "SType": "s_type",
                           "SDir": "s_dir"})[["jid", "name", "p_dir", "p_type", "s_name", "s_type",
                                              "s_dir"]].drop_duplicates(["jid", "name"])
-    alt = base.merge(a, left_on="join_id", right_on="jid", how="inner").drop(columns="jid")
+    street_level = s["SpecAddr"].isna() | (s["SpecAddr"].str.strip() == "")
+    alt = base[street_level.to_numpy()].merge(
+        a, left_on="join_id", right_on="jid", how="inner").drop(columns="jid")
     alt = alt[alt["name"] != alt["join_id"].map(dict(zip(s["jid"], s["Street"].str.strip())))]
     alt = alt[alt["name"].notna() & (alt["name"] != "")].assign(name_type="alternate")
     out = pd.concat([prim, alt], ignore_index=True)

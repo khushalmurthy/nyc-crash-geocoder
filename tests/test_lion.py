@@ -24,7 +24,7 @@ def segments():
         "StreetCode": ["1", "1", "2", "3"], "SegmentID": ["s1", "s2", "s3", "s4"],
         "LBoro": [1, 1, 3, 4], "RBoro": [1, 1, 3, 4],
         "PhysicalID": [10, 11, 12, None],
-        "Join_ID": ["J1", "J1", "J2", "J3"]})
+        "Join_ID": ["J1", "J1", "J2", "J3"], "SpecAddr": [" ", " ", " ", " "]})
 
 
 def altnames():
@@ -140,3 +140,26 @@ def test_load_lion_ignores_incomplete_and_takes_newest(tmp_path):
     assert len(db.load_lion(tmp_path)) == 2
     with pytest.raises(FileNotFoundError):
         db.load_lion(tmp_path / "none")
+
+
+def test_special_address_join_ids_do_not_attach_other_streets_alternates():
+    """Real pattern: W 27 ST has a street-level row (13-char Join_ID, blank SpecAddr) and a
+    vanity-address row (15-char Join_ID ending in V, shared by many streets, space-padded in
+    altnames)."""
+    segs = pd.DataFrame({
+        "Street": ["WEST 27 STREET", "WEST 27 STREET", "WEST 120 STREET", "WEST 120 STREET"],
+        "SegmentTyp": ["U"] * 4, "FeatureTyp": ["0"] * 4, "StreetCode": ["134310"] * 2 + ["136170"] * 2,
+        "SegmentID": ["0033885", "0033885", "0044444", "0044444"],
+        "LBoro": [1, 1, 1, 1], "RBoro": [1, 1, 1, 1], "PhysicalID": [80065, 80065, 80066, 80066],
+        "Join_ID": ["1490002000000", "11361001000000V", "1546502000000", "11361001000000V"],
+        "SpecAddr": [" ", "V", " ", "V"]})
+    alts = pd.DataFrame({
+        "PDir": [None] * 4, "PType": [None] * 4, "SName": ["27", "212", "120", "NORMAN"],
+        "SType": ["ST"] * 4, "SDir": [None] * 4,
+        "Street": ["WEST 27 STREET", "WEST 212 STREET", "WEST 120 STREET", "PEALE WAY"],
+        "Join_ID": ["1490002000000  ", "11361001000000V", "1546502000000  ", "11361001000000V"]})
+    out = ingest.build_lion_names(segs, alts)
+    assert "WEST 212 STREET" not in set(out.name) and "PEALE WAY" not in set(out.name)
+    assert set(out.name) == {"WEST 27 STREET", "WEST 120 STREET"}
+    assert (out.name_type == "primary").all()
+    assert out.groupby("physical_id").name.nunique().eq(1).all()
