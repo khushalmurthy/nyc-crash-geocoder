@@ -60,7 +60,10 @@ SCORE_FLOOR = 60.0       # scores below this are dropped; far below MIN_SCORE so
 
 # Resolution. Initial values; tune on dev/era_dev only.
 NODE_SNAP_FT = 1.0       # segment endpoints closer than this share a node (EPSG:2263 feet)
-CLUSTER_M = 100.0        # single-linkage radius for grouping candidate intersection points
+CLUSTER_M = 150.0        # single-linkage radius for grouping candidate intersection points.
+# Tuned on dev + era_dev, borough hidden (2026-12-14): 60/100/150/200 m gave dev resolved
+# 96.37/97.76/98.07/98.20%, within 200 m of resolved 99.96/99.96/99.95/99.95%. 150 m keeps
+# precision flat; gains beyond it are small. multi_location gaps: median 228 m.
 NEAR_MISS_M = 30.0       # closest approach accepted as a low-confidence intersection
 
 # CSCL names that label a kind of segment rather than a street. All occur in all 5 boroughs
