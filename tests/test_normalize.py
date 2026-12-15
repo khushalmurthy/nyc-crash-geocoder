@@ -77,6 +77,16 @@ REAL = [
     ("BEACH 116 STREET", "BCH 116 ST", "BEACH before a number"),
     ("FORT HAMILTON PARKWAY", "FORT HAMILTON PKWY", "FORT stays FORT"),
     ("MT EDEN PARKWAY", "MOUNT EDEN PKWY", "MT -> MOUNT"),
+    # extension, roadway, bound words, trailing compass words (CSCL spellings)
+    ("FLATBUSH AVENUE EXT", "FLATBUSH AVE EXTENSION", "EXT -> EXTENSION"),
+    ("VAN DUZER STREET EXT", "VAN DUZER ST EXTENSION", "EXT -> EXTENSION"),
+    ("FLATBUSH AVENUE EXTENSION", "FLATBUSH AVE EXTENSION", "EXTENSION stays"),
+    ("METROTECH ROADWAY", "METROTECH RDWY", "ROADWAY -> RDWY"),
+    ("BELT PARKWAY EXIT 5 EASTBOUND", "BELT PKWY EXIT 5 EB", "EASTBOUND -> EB"),
+    ("BELT PARKWAY EXIT 15 WESTBOUND", "BELT PKWY EXIT 15 WB", "WESTBOUND -> WB"),
+    ("MOSHOLU PARKWAY SOUTHBOUND EXIT", "MOSHOLU PKWY SB EXIT", "SOUTHBOUND -> SB"),
+    ("FDR DRIVE EXIT 2 NORTHBOUND", "FDR DR EXIT 2 NB", "NORTHBOUND -> NB"),
+    ("PROSPECT PARK SOUTHWEST", "PROSPECT PARK SW", "trailing SOUTHWEST -> SW"),
     # bridge qualifiers
     ("VERRAZANO BRIDGE UPPER", "VERRAZANO BRG", "bridge level"),
     ("VERRAZANO BRIDGE LOWER", "VERRAZANO BRG", "bridge level"),
@@ -100,6 +110,9 @@ CSCL_EXAMPLES = [
     ("E RD", "E RD"),
     ("N ST", "N ST"),
     ("CENTRAL PARK W", "CENTRAL PARK W"),
+    ("FLATBUSH AVE  EXTENSION", "FLATBUSH AVE EXTENSION"),
+    ("METROTECH RDWY", "METROTECH RDWY"),
+    ("PROSPECT PARK SW", "PROSPECT PARK SW"),
     ("VERRAZZANO BRG", "VERRAZZANO BRG"),
     ("ROBERT F KENNEDY BRG", "ROBERT F KENNEDY BRG"),
     ("BCH 6 ST", "BCH 6 ST"),
@@ -137,6 +150,8 @@ def test_raw_and_official_forms_agree():
         ("MT EDEN PARKWAY", "MOUNT EDEN PKWY"),
         ("PROSPECT PARK WEST", "PROSPECT PARK W"),
         ("CRESCENT STREET", "CRESCENT ST"),
+        ("FLATBUSH AVENUE EXT", "FLATBUSH AVE EXTENSION"),
+        ("PROSPECT PARK SOUTHWEST", "PROSPECT PARK SW"),
     ]
     for raw, official in pairs:
         assert normalize(raw) == normalize(official)
@@ -159,6 +174,11 @@ def test_ambiguous_tokens_are_not_collapsed():
     # a directional before a real name is abbreviated, before only a type it is kept
     assert normalize("WEST BROADWAY") == "W BROADWAY"
     assert normalize("WEST AVENUE") == "WEST AVE"
+
+
+def test_ext_prefix_words_are_not_extensions():
+    assert normalize("EXTERIOR STREET") == "EXTERIOR ST"
+    assert normalize("EXT STREET") == "EXT ST"  # index 0 is a name, like COURT ST
 
 
 def test_ordinal_word_alone_is_kept():

@@ -21,6 +21,10 @@ pairs (scores below are ratio / WRatio / token_set_ratio / Jaro-Winkler):
 Known weakness of any string scorer: numbered streets (W 110 ST vs W 10 ST is 93.3, E 16 ST vs E 17
 ST is 85.7). A number is not a typo, so a candidate must carry exactly the same digit tokens as the
 raw string; names are only compared inside the same digit-signature group.
+The same holds for direction tokens (N S E W NE NW SE SW NB SB EB WB, as left by normalize): E 16 ST
+vs W 16 ST scores 85.7, and `HUTCHINSON RVR PKWY ET 2 A SB` was fuzzy-accepted as `... ET 2 NB` 589 m
+away (dev). A fuzzy candidate must have the same multiset of direction tokens as the raw string.
+Exact and alias matches are not affected. The signature is (digit tokens, direction tokens).
 
 Scopes. Every raw string gets candidates for the scope "city" (all names) and for each borough code
 "1".."5" (names present in that borough), all taken from one scoring pass. A known borough therefore
@@ -158,8 +162,14 @@ def resolve_scope(match: StringMatch, borough: str | None = None
 
 
 # ------------------------------------------------------------------ matching
-def _digits(s: str) -> tuple[str, ...]:
-    return tuple(t for t in s.split() if t.isdigit())
+DIRECTION_TOKENS = frozenset({"N", "S", "E", "W", "NE", "NW", "SE", "SW", "NB", "SB", "EB", "WB"})
+
+
+def _signature(s: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """(digit tokens in order, sorted direction tokens): must match for a fuzzy candidate."""
+    toks = s.split()
+    return (tuple(t for t in toks if t.isdigit()),
+            tuple(sorted(t for t in toks if t in DIRECTION_TOKENS)))
 
 
 def match_strings(raws: Iterable[str | None], vocab: pd.DataFrame, *, fuzzy: bool = True
@@ -195,13 +205,13 @@ def match_strings(raws: Iterable[str | None], vocab: pd.DataFrame, *, fuzzy: boo
                 todo.append(c)
 
     if todo:
-        sig = [_digits(n) for n in names]
-        groups: dict[tuple[str, ...], list[int]] = {}
+        sig = [_signature(n) for n in names]
+        groups: dict[tuple, list[int]] = {}
         for i, s in enumerate(sig):
             groups.setdefault(s, []).append(i)
-        q_by_sig: dict[tuple[str, ...], list[str]] = {}
+        q_by_sig: dict[tuple, list[str]] = {}
         for c in todo:
-            q_by_sig.setdefault(_digits(c), []).append(c)
+            q_by_sig.setdefault(_signature(c), []).append(c)
         for s, qs in q_by_sig.items():
             sub = np.array(groups.get(s, []), dtype=np.int64)
             if sub.size == 0:

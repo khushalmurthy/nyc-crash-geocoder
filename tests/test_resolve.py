@@ -115,15 +115,14 @@ def test_crescent_meeting_twice_is_multi_location():
 def test_tie_band_names_to_different_places_is_multi_name():
     install(
         seg("OAK AVE", "2", (0, 0), (20_000, 0)),
-        seg("VAN CORTLANDT PARK E", "2", (1000, -500), (1000, 500)),
-        seg("VAN CORTLANDT PARK S", "2", (15_000, -500), (15_000, 500)),
+        seg("OAKLAND AVEA", "2", (1000, -500), (1000, 500)),
+        seg("OAKLAND AVEB", "2", (15_000, -500), (15_000, 500)),
     )
-    res, clu = run("VANCORTLANDT PARK WEST", "OAK AVE")  # real invalid-row string; E and S tie
+    res, clu = run("OAKLAND AVEX", "OAK AVE")  # A and B tie
     r = res.iloc[0]
     assert r.status == "ambiguous" and r.reason == "multi_name" and r.n_clusters == 2
-    assert set(clu["via_names"]) == {"VAN CORTLANDT PARK E | OAK AVE",
-                                     "VAN CORTLANDT PARK S | OAK AVE"}
-    assert r.on_match == "VAN CORTLANDT PARK E" and 0 < r.on_score < 100
+    assert set(clu["via_names"]) == {"OAKLAND AVEA | OAK AVE", "OAKLAND AVEB | OAK AVE"}
+    assert r.on_match == "OAKLAND AVEA" and 0 < r.on_score < 100
 
 
 def test_overpass_crossing():

@@ -87,12 +87,47 @@ def test_empty_and_missing_strings():
     assert all(C.accept(x) == () for x in m.values())
 
 
+def test_direction_guard_blocks_wrong_direction():
+    v = vocab_of(("W  16 ST", "1"), ("HUTCHINSON RIVER PKWY ET 2 NB", "2"))
+    assert C.accept(one("E 16 STT", v)) == ()  # ratio 85.7 would accept W 16 ST
+    assert [c.name for c in C.accept(one("W 16 STT", v))] == ["W 16 ST"]
+    # dev example (id dc7605da3c3d1291615d9d103991533e): SB must not match an NB name
+    assert C.accept(one("HUTCHINSON RVR PKWY ET 2 A SB", v)) == ()
+    v2 = vocab_of(("HUTCHINSON RIVER PKWY ET 2 NB", "2"), ("HUTCHINSON RIVER PKWY ET 2 A SB", "2"))
+    assert [c.name for c in C.accept(one("HUTCHINSON RVR PKWY ET 2 A SB", v2))] == [
+        "HUTCHINSON RIVER PKWY ET 2 A SB"]
+
+
+def test_direction_guard_needs_same_multiset():
+    v = vocab_of(("CONDUIT AVE E", "4"), ("CONDUIT AVE", "4"), ("CONDUIT AVE E W", "4"))
+    # raw has no direction token: the directional names are not candidates
+    assert [c.name for c in C.accept(one("CONDUIT AVEE", v))] == ["CONDUIT AVE"]
+    # one direction in raw: only the one-direction name qualifies
+    assert [c.name for c in C.accept(one("CONDUIT AVEX E", v))] == ["CONDUIT AVE E"]
+
+
+def test_direction_guard_leaves_exact_and_alias_alone():
+    v = vocab_of(("W  16 ST", "1"), ("N  CONDUIT AVE", "4"))
+    m = one("WEST 16 STREET", v)
+    assert m.exact and [c.name for c in C.accept(m)] == ["W 16 ST"]
+    m = one("North Conduit Avenue", v)
+    assert m.canonical == "N CONDUIT AVE" and m.exact
+
+
+def test_ext_matches_extension_exactly():
+    v = vocab_of(("FLATBUSH AVE", "3"), ("FLATBUSH AVE EXTENSION", "3"))
+    m = one("FLATBUSH AVENUE EXT", v)  # dev example (id 9ea919c809cf9f9328999e24a801df99)
+    assert m.exact and [c.name for c in C.accept(m)] == ["FLATBUSH AVE EXTENSION"]
+
+
 # ------------------------------------------------------------------ acceptance
 def test_tie_band_accepts_several():
-    m = one("VANCORTLANDT PARK WEST")  # real invalid-row string; E and S tie
-    acc = C.accept(m)
-    assert [c.name for c in acc] == ["VAN CORTLANDT PARK E", "VAN CORTLANDT PARK S"]  # name order
+    v = vocab_of(("OAKLAND AVEB", "3"), ("OAKLAND AVEA", "3"), ("FLATBUSH AVE", "3"))
+    acc = C.accept(one("OAKLAND AVEX", v))
+    assert [c.name for c in acc] == ["OAKLAND AVEA", "OAKLAND AVEB"]  # name order
     assert acc[0].score == acc[1].score >= config.MIN_SCORE
+    # the direction guard removes the E/S tie that used to be accepted for this real string
+    assert C.accept(one("VANCORTLANDT PARK WEST")) == ()
 
 
 def test_accept_candidates_is_pure_and_banded():
@@ -105,9 +140,9 @@ def test_accept_candidates_is_pure_and_banded():
 
 
 def test_stable_order_on_ties_independent_of_input_order():
-    names = [("VAN CORTLANDT PARK E", "2"), ("VAN CORTLANDT PARK S", "2"), ("VAN CORTLANDT PARK N", "2")]
-    a = one("VANCORTLANDT PARK W", vocab_of(*names))
-    b = one("VANCORTLANDT PARK W", vocab_of(*reversed(names)))
+    names = [("OAKLAND AVEA", "2"), ("OAKLAND AVEB", "2"), ("OAKLAND AVEC", "2")]
+    a = one("OAKLAND AVEX", vocab_of(*names))
+    b = one("OAKLAND AVEX", vocab_of(*reversed(names)))
     assert a == b
     assert [c.name for c in a.scopes[C.CITY]] == sorted(c.name for c in a.scopes[C.CITY])
 
@@ -172,7 +207,8 @@ needs_data = pytest.mark.skipif(
     reason="no crash batch or centerline snapshot under data/raw")
 
 REAL_STRINGS = ["FLATBUSH AVENUE", "FDR DRIVE", "VANDERVORT AVENUE", "VANCORTLANDT PARK WEST",
-                "WHITEPLAINS ROAD", "KEW GARDEN ROAD", "Dead end", "TRIBOROUGH BRIDGE"]
+                "WHITEPLAINS ROAD", "KEW GARDEN ROAD", "Dead end", "TRIBOROUGH BRIDGE",
+                "HUTCHINSON RVR PKWY ET 2 A SB", "FLATBUSH AVENUE EXT"]
 
 
 @pytest.fixture(scope="module")
@@ -218,9 +254,11 @@ def test_real_matches(real_vocab):
     assert [c.name for c in C.accept(m["VANDERVORT AVENUE"])] == ["VANDERVOORT AVE"]
     assert [c.name for c in C.accept(m["WHITEPLAINS ROAD"])] == ["WHITE PLAINS RD"]
     assert [c.name for c in C.accept(m["KEW GARDEN ROAD"])] == ["KEW GARDENS RD"]
-    assert {c.name for c in C.accept(m["VANCORTLANDT PARK WEST"])} == {
-        "VAN CORTLANDT PARK E", "VAN CORTLANDT PARK S"}
+    assert C.accept(m["VANCORTLANDT PARK WEST"]) == ()  # no W name exists; E/S are blocked
     assert C.accept(m["Dead end"]) == ()
+    h = C.match_strings(["HUTCHINSON RVR PKWY ET 2 A SB", "FLATBUSH AVENUE EXT"], real_vocab)
+    assert all(c.name.split()[-1] != "NB" for c in C.accept(h["HUTCHINSON RVR PKWY ET 2 A SB"]))
+    assert [c.name for c in C.accept(h["FLATBUSH AVENUE EXT"])] == ["FLATBUSH AVE EXTENSION"]
     # in-borough reason on real data: VANDERVOORT AVE is Brooklyn only
     assert C.resolve_scope(m["VANDERVORT AVENUE"], "3")[2] is None
     assert C.resolve_scope(m["VANDERVORT AVENUE"], "1")[2] == C.NO_CANDIDATE_IN_BOROUGH

@@ -4,11 +4,13 @@
 `full_street_name` values, so both sides land in the same canonical form.
 
 Canonical form (CSCL style): uppercase A-Z / 0-9 tokens separated by single spaces, with
-  * street types abbreviated: AVE ST BLVD RD PL DR PKWY EXPY BRG CT LN TER CIR CRES HWY TPKE SQ PLZ ALY
+  * street types abbreviated: AVE ST BLVD RD PL DR PKWY EXPY BRG CT LN TER CIR CRES HWY TPKE SQ
+    PLZ ALY, plus EXTENSION (CSCL spells it out; raw EXT/EXTN map to it) and RDWY (CSCL's ROADWAY)
   * pre-directionals and post-directionals abbreviated: E W N S  (`W 46 ST`, `CENTRAL PARK W`)
   * ordinals as bare numbers: `1ST` / `FIRST` -> `1`, `WEST 46TH STREET` -> `W 46 ST`
   * SAINT -> ST (`ST NICHOLAS AVE`), BEACH before a number -> BCH, MT -> MOUNT, FT -> FORT
   * punctuation removed (apostrophes dropped, other symbols become spaces)
+  * EASTBOUND/WESTBOUND/NORTHBOUND/SOUTHBOUND -> EB/WB/NB/SB, trailing SOUTHWEST etc. -> SW
   * a trailing level/roadway qualifier after a bridge dropped (`VERRAZANO BRIDGE UPPER` ->
     `VERRAZANO BRG`, `WILLIAMSBURG BRIDGE OUTER ROADWAY` -> `WILLIAMSBURG BRG`)
   * a trailing RAMP dropped (`CROSS BRONX EXPRESSWAY RAMP` -> `CROSS BRONX EXPY`), so a ramp is
@@ -58,9 +60,15 @@ SUFFIXES = {
     "SQUARE": "SQ", "SQ": "SQ",
     "PLAZA": "PLZ", "PLZ": "PLZ",
     "ALLEY": "ALY", "ALY": "ALY",
+    "EXT": "EXTENSION", "EXTN": "EXTENSION", "EXTENSION": "EXTENSION",
+    "ROADWAY": "RDWY", "RDWY": "RDWY",
 }
 
 DIRECTIONALS = {"EAST": "E", "WEST": "W", "NORTH": "N", "SOUTH": "S"}
+# trailing only: PROSPECT PARK SOUTHWEST -> PROSPECT PARK SW (CSCL spelling)
+TRAILING_COMPASS = {"NORTHEAST": "NE", "NORTHWEST": "NW", "SOUTHEAST": "SE", "SOUTHWEST": "SW"}
+# travel direction words at index >= 1: BELT PARKWAY EXIT 5 EASTBOUND -> ... EB (CSCL uses EB/WB/NB/SB)
+BOUND = {"EASTBOUND": "EB", "WESTBOUND": "WB", "NORTHBOUND": "NB", "SOUTHBOUND": "SB"}
 _ORD_ATTACHED = re.compile(r"\b(\d+)(?:ST|ND|RD|TH)\b")
 _NON_ALNUM = re.compile(r"[^A-Z0-9]+")
 _LEVEL_WORDS = {"UPPER", "LOWER", "INNER", "OUTER"}
@@ -131,6 +139,10 @@ def normalize(s: str | None) -> str:
                 t = "ST"
             elif i == n - 1 and t in DIRECTIONALS:
                 t = DIRECTIONALS[t]
+            elif i == n - 1 and t in TRAILING_COMPASS:
+                t = TRAILING_COMPASS[t]
+            elif t in BOUND:
+                t = BOUND[t]
             elif t in SUFFIXES:
                 t = SUFFIXES[t]
             elif t == "MT" and i < n - 1:
