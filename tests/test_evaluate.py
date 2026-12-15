@@ -222,6 +222,47 @@ def test_alias_constants_live_in_config():
     assert config.ALIAS_SIM_MAX == 60.0 and config.LION_GATE_PCT == 1.0
 
 
+def test_borough_boundary_rule():
+    df = pd.DataFrame({
+        "collision_id": ["p", "q", "r", "s"], "status": "resolved",
+        "inferred_name": ["BROOKLYN", "BROOKLYN", "BROOKLYN", "BROOKLYN"],
+        "truth_borough": ["QUEENS", "QUEENS", "QUEENS", "BROOKLYN"],
+        "borough_boundary": [True, False, True, True],
+        "res_lat": LAT0, "res_lon": LON0, "err_m": 1.0,
+        "on_street_name": "A ST", "cross_street_name": "B ST"})
+    cl = pd.DataFrame({
+        "collision_id": ["p", "p", "q", "s"], "cluster_id": [0, 1, 0, 0],
+        "latitude": [LAT0, LAT0 + dlat(500), LAT0, LAT0], "longitude": LON0,
+        "boroughcodes": ["3,4", "1", "3,4", "3"], "n_points": 1, "via_names": "x"})
+    out = evaluate.apply_boundary_rule(df, cl)
+    # p: boundary, nearest cluster has QUEENS -> rescued. q: not boundary. r: no cluster record.
+    # s: already right, not counted as rescued.
+    assert list(out.boundary_rescued) == [True, False, False, False]
+    assert list(out.inferred_ok) == [True, False, False, True]
+    assert evaluate.cell_metrics(out, True)["pct_borough_inferred_correct"] == 50.0
+    assert evaluate.cell_metrics(out, True)["n_boundary_rescued"] == 1
+    cat = list(evaluate.categorize(out, {}))
+    assert cat == ["ok", "wrong_borough", "wrong_borough", "ok"]
+    assert evaluate._cluster_boroughs("[3, 4]") == {"BROOKLYN", "QUEENS"}
+    assert evaluate._cluster_boroughs(["QUEENS"]) == {"QUEENS"}
+
+
+def test_far_over_1km_and_street_distance(out):
+    f = out.tables["alias_flag"]
+    assert {"n_far_over_1km", "n_boundary_rescued"} <= set(f.columns)
+    ex = out.tables["examples"]
+    assert {"on_dist_m", "cross_dist_m"} <= set(ex.columns)
+    pop = make_pop()
+    truth = make_truth(pop)
+    cl = toy_cl(truth)
+    sub = pd.DataFrame({"on_match": ["BROADWAY"], "cross_match": ["W 4 ST"],
+                        "truth_x": [truth.truth_x.iloc[0] + 100], "truth_y": [truth.truth_y.iloc[0]]})
+    d = evaluate.matched_street_dist(sub, cl, cl["full_street_name"].map(evaluate._simple_norm))
+    # point is 100 ft east of the origin: BROADWAY ends 50 ft short of it, W 4 ST is 100 ft away
+    assert d.on_dist_m.iloc[0] == pytest.approx(50 * evaluate.FT_TO_M, abs=0.01)
+    assert d.cross_dist_m.iloc[0] == pytest.approx(100 * evaluate.FT_TO_M, abs=0.01)
+
+
 def test_far_and_no_intersection():
     base = {"collision_id": ["x", "y"], "inferred_name": ["BRONX", None], "truth_borough": "BRONX",
             "on_match": "A", "cross_match": "B", "on_street_name": "A ST", "cross_street_name": "B ST"}

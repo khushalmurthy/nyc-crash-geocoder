@@ -216,10 +216,58 @@ def run_cell(pop_s: pd.DataFrame, truth: pd.DataFrame, geocode_fn, condition: st
     err = np.hypot(rx - df["truth_x"].to_numpy(), ry - df["truth_y"].to_numpy()) * FT_TO_M
     df["err_m"] = np.where(df["status"] == "resolved", err, np.nan)
     df["inferred_name"] = df["borough_inferred"].map(_bname)
-    return df.sort_values("collision_id").reset_index(drop=True), clusters
+    df = apply_boundary_rule(df.sort_values("collision_id").reset_index(drop=True), clusters)
+    return df, clusters
+
+
+def _cluster_boroughs(v) -> set[str]:
+    """Borough names from a clusters.boroughcodes cell (list, array, or delimited string)."""
+    if v is None or (isinstance(v, float) and np.isnan(v)):
+        return set()
+    items = re.split(r"[,;|\[\]'\"]+", v) if isinstance(v, str) else v
+    out = {_bname(i) for i in items if not _empty(i)}
+    return {b for b in out if b}
+
+
+def apply_boundary_rule(df: pd.DataFrame, clusters: pd.DataFrame) -> pd.DataFrame:
+    """Add inferred_ok and boundary_rescued.
+
+    inferred_ok: borough_inferred equals the truth borough. Exception, for resolved rows with
+    borough_boundary True: also ok when the truth borough is among the boroughcodes of the
+    cluster nearest the resolved point (the truth borough is arbitrary on a borough line).
+    Rows with no cluster record get no exception. boundary_rescued marks rows the exception
+    changed from wrong to right.
+    """
+    ok = (df["inferred_name"] == df["truth_borough"]).to_numpy()
+    bnd = ((df["status"] == "resolved")
+           & df["borough_boundary"].fillna(False).astype(bool)).to_numpy() & ~ok
+    rescued = np.zeros(len(df), dtype=bool)
+    if bnd.any() and len(clusters):
+        sub = df.loc[bnd, ["collision_id", "res_lat", "res_lon", "truth_borough"]]
+        cl = clusters[clusters["collision_id"].isin(sub["collision_id"])]
+        if len(cl):
+            cx, cy = to_xy(cl["latitude"], cl["longitude"])
+            cl = cl.assign(cx=cx, cy=cy).merge(sub, on="collision_id", how="inner")
+            rx, ry = to_xy(cl["res_lat"], cl["res_lon"])
+            cl["d"] = np.hypot(cl["cx"] - rx, cl["cy"] - ry)
+            near = cl.sort_values(["collision_id", "d", "cluster_id"]).drop_duplicates(
+                "collision_id")
+            hit = {r.collision_id for r in near.itertuples()
+                   if r.truth_borough in _cluster_boroughs(r.boroughcodes)}
+            rescued = bnd & df["collision_id"].isin(hit).to_numpy()
+    df = df.copy()
+    df["boundary_rescued"] = rescued
+    df["inferred_ok"] = ok | rescued
+    return df
 
 
 # ---------------------------------------------------------------- metrics
+def _inferred_ok(df: pd.DataFrame) -> pd.Series:
+    if "inferred_ok" in df:
+        return df["inferred_ok"]
+    return df["inferred_name"] == df["truth_borough"]
+
+
 def cell_metrics(df: pd.DataFrame, hidden: bool) -> dict:
     n_ = len(df)
     st = df["status"]
@@ -239,13 +287,15 @@ def cell_metrics(df: pd.DataFrame, hidden: bool) -> dict:
         "pct_no_match": _p(c["n_no_match"], n_), "pct_same_street": _p(c["n_same_street"], n_),
         "pct_not_attempted": _p(c["n_not_attempted"], n_),
         "median_err_m": float(err.median()) if len(err) else float("nan"),
+        "n_boundary_rescued": int(df["boundary_rescued"].sum()) if "boundary_rescued" in df else 0,
+        "n_far_over_1km": int((err > 1000).sum()),
     }
     for m in WITHIN_M:
         k = int((err <= m).sum())
         out[f"pct_within_{m}m_of_resolved"] = _p(k, c["n_resolved"])
         out[f"pct_within_{m}m_of_all"] = _p(k, n_)
     if hidden:
-        ok = int((df.loc[res, "inferred_name"] == df.loc[res, "truth_borough"]).sum())
+        ok = int(_inferred_ok(df)[res].sum())
         out["pct_borough_inferred_correct"] = _p(ok, c["n_resolved"])
     else:
         out["pct_borough_inferred_correct"] = float("nan")
@@ -347,7 +397,7 @@ def categorize(df: pd.DataFrame, names: dict[str, set[str]]) -> pd.Series:
     """
     st = df["status"]
     res = st == "resolved"
-    wrongb = res & ~(df["inferred_name"] == df["truth_borough"])
+    wrongb = res & ~_inferred_ok(df)
     far = res & (df["err_m"] > max(WITHIN_M))
     cat = pd.Series("ok", index=df.index, dtype=object)
     cat[st == "not_attempted"] = "not_attempted"
@@ -367,9 +417,41 @@ def categorize(df: pd.DataFrame, names: dict[str, set[str]]) -> pd.Series:
     return cat
 
 
+def matched_street_dist(sub: pd.DataFrame, cl: gpd.GeoDataFrame, norm_names: pd.Series):
+    """Distance (m) from each row's truth point to the nearest segment of on_match / cross_match.
+
+    The matched name is looked up among CSCL names by cleaned text; if no exact cleaned match,
+    the closest name with token_sort_ratio >= 85. NaN when none is found.
+    """
+    from rapidfuzz import process
+    from shapely.geometry import Point
+
+    uniq = sorted(set(norm_names))
+    known = set(uniq)
+    out = {}
+    for col in ("on_match", "cross_match"):
+        d = []
+        for name, x, y in zip(sub[col], sub["truth_x"], sub["truth_y"], strict=True):
+            if _empty(name) or not isinstance(name, str):
+                d.append(np.nan)
+                continue
+            key = _simple_norm(name)
+            if key not in known:
+                hit = process.extractOne(key, uniq, scorer=fuzz.token_sort_ratio, score_cutoff=85)
+                key = hit[0] if hit else None
+            if key is None:
+                d.append(np.nan)
+                continue
+            geoms = cl.geometry[(norm_names == key).to_numpy()]
+            d.append(float(geoms.distance(Point(x, y)).min()) * FT_TO_M)
+        out[col.replace("_match", "_dist_m")] = d
+    return pd.DataFrame(out, index=sub.index)
+
+
 def category_tables(cells: dict, truth: pd.DataFrame, cl):
     """(category counts, examples from headline condition + baseline, alias-flag counts)."""
     counts, examples, flags = [], [], []
+    norm_names = cl["full_street_name"].map(_simple_norm)
     for (split, cond, method), (df, _) in cells.items():
         need = df.loc[df["status"].isin(["no_candidate", "no_candidate_in_borough"]), "collision_id"]
         names = true_names(truth, cl, need) if len(need) else {}
@@ -379,7 +461,10 @@ def category_tables(cells: dict, truth: pd.DataFrame, cl):
         flags.append({"split": split, "condition": cond, "method": method, "n": len(df),
                       "n_missing_alias_flag": int(flag.sum()),
                       "pct_missing_alias_flag": _p(int(flag.sum()), len(df)),
-                      "n_highway_ramp_also_alias": hw_flag})
+                      "n_highway_ramp_also_alias": hw_flag,
+                      "n_far_over_1km": int((df["err_m"] > 1000).sum()),
+                      "n_boundary_rescued": int(df["boundary_rescued"].sum())
+                      if "boundary_rescued" in df else 0})
         vc = df["category"].value_counts()
         for c in ("ok", *CATEGORIES, "not_attempted"):
             k = int(vc.get(c, 0))
@@ -391,10 +476,15 @@ def category_tables(cells: dict, truth: pd.DataFrame, cl):
                 if len(sub):
                     sub = sub.sample(n=min(EXAMPLES_PER_CATEGORY, len(sub)),
                                      random_state=EXAMPLE_SEED).sort_values("collision_id")
+                    if c in ("far", "wrong_borough"):
+                        sub = sub.join(matched_street_dist(sub, cl, norm_names))
+                    else:
+                        sub = sub.assign(on_dist_m=np.nan, cross_dist_m=np.nan)
                     examples.append(sub[[
                         "split", "category", "collision_id", "borough_recorded", "on_street_name",
                         "cross_street_name", "status", "reason", "on_match", "cross_match",
-                        "truth_borough", "borough_inferred", "err_m"]])
+                        "truth_borough", "borough_inferred", "err_m", "on_dist_m",
+                        "cross_dist_m"]])
     cnt = pd.DataFrame(counts)
     cnt = cnt.sort_values(["split", "condition", "method", "category"]).reset_index(drop=True)
     ex = pd.concat(examples, ignore_index=True) if examples else pd.DataFrame(
@@ -848,12 +938,27 @@ def render_report(out: EvalOutput, meta: dict, ev: dict, lion) -> str:
     piv.columns = [f"{s} {m_}" for s, m_ in piv.columns]
     add("Counts, borough hidden:\n")
     add(audit.md_table(piv.map(audit.n).reset_index()) + "\n")
+    fl = T["alias_flag"]
+    fl = fl[(fl.condition == HEADLINE_CONDITION) & (fl.method == "baseline")]
+    for r in fl.itertuples():
+        res_n = int(m[(m.split == r.split) & (m.condition == HEADLINE_CONDITION)
+                      & (m.method == "baseline") & (m.truth_borough == "ALL")].n_resolved.iloc[0])
+        add(f"- `{r.split}`: {audit.n(r.n_far_over_1km)} of {audit.n(res_n)} resolved rows "
+            f"({_f(_p(r.n_far_over_1km, res_n))}%) are more than 1 km from the official point. "
+            f"{audit.n(r.n_boundary_rescued)} rows on a borough line were counted as the right "
+            "borough because the truth borough is among the chosen intersection's boroughs.")
+    add("\nSome official points appear to be far from the streets named in the row, which "
+        "points to a bad official point rather than a wrong answer. The far and wrong_borough "
+        "examples show on_dist_m and cross_dist_m: the distance from the official point to the "
+        "nearest segment of each street the pipeline matched. Large values are evidence that the "
+        "official point is off. These rows are NOT excluded from any metric.\n")
     add("Five examples per category (seed 42), borough hidden, baseline method:\n")
     ex = T["examples"]
     for (s, c), sub in ex.groupby(["split", "category"], sort=True):
         add(f"**{s} / {c}**\n")
         e = sub.drop(columns=["split", "category"]).copy()
-        e["err_m"] = e["err_m"].map(lambda v: _f(v, 0))
+        for col in ("err_m", "on_dist_m", "cross_dist_m"):
+            e[col] = e[col].map(lambda v: _f(v, 0))
         add(audit.md_table(_esc(e)) + "\n")
 
     # LION gate
