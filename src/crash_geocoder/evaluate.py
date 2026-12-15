@@ -521,6 +521,80 @@ def lion_gate_table(flags: pd.DataFrame) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------- format shift
+PLACEHOLDERS = frozenset({"NULL", "NONE", "N/A", "NA", "UNKNOWN", "NAN", "UNSPECIFIED"})
+MATCH_CLASSES = ("exact", "nickname", "missing_suffix", "typo", "unmatched")
+_LONG_OF_SHORT = dict(zip(SHORT_SUFFIXES, LONG_SUFFIXES, strict=True))
+_SHORT_OF_LONG = {v: k for k, v in _LONG_OF_SHORT.items()}
+FIELDS = (("on", "on_street_name"), ("cross", "cross_street_name"))
+
+
+def is_placeholder(s) -> bool:
+    """Blank or a non-name placeholder such as the text `null`."""
+    return _empty(s) or str(s).strip().upper() in PLACEHOLDERS
+
+
+def suffix_token(s) -> str:
+    """Last alphanumeric token, upper case ('' if none). Punctuation is ignored."""
+    toks = _simple_norm(s).split()
+    return toks[-1] if toks else ""
+
+
+def suffix_style(s) -> str:
+    """long (AVENUE), short (AVE) or none, from the last token of the raw string."""
+    t = suffix_token(s) if len(_simple_norm(s).split()) > 1 else ""
+    return "long" if t in LONG_SUFFIXES else "short" if t in SHORT_SUFFIXES else "none"
+
+
+def case_style(s) -> str:
+    """upper (no lowercase letter), lower, title (Aaa Bbb) or other (mixed)."""
+    s = str(s)
+    if not re.search("[a-z]", s):
+        return "upper"
+    if s == s.lower():
+        return "lower"
+    return "title" if s == s.title() else "other"
+
+
+def punct_chars(s) -> list[str]:
+    return re.findall(r"[^A-Za-z0-9 ]", str(s))
+
+
+def field_features(df: pd.DataFrame) -> dict:
+    """Per-street-field messiness features (prefix on_ / cross_).
+
+    Denominator: strings that are not blank or a placeholder (`null`). Reports lowercase, extra
+    whitespace, punctuation, suffix style (long/short/none; long share is of strings with a
+    recognized suffix), case style of the lowercase strings, and, when the frame has a
+    `<field>_class` column (see stress.classify), the share of each match class.
+    """
+    out: dict = {}
+    for f, col in FIELDS:
+        s = df[col].fillna("").astype(str)
+        ph = s.map(is_placeholder)
+        v = s[~ph]
+        n = len(v)
+        out[f"{f}_n"] = n
+        out[f"{f}_pct_placeholder"] = _p(int(ph.sum()), len(s))
+        low = v.str.contains("[a-z]", regex=True)
+        out[f"{f}_pct_lowercase"] = _p(int(low.sum()), n)
+        out[f"{f}_pct_whitespace"] = _p(int((v != v.str.split().str.join(" ")).sum()), n)
+        out[f"{f}_pct_punct"] = _p(int(v.map(lambda x: bool(punct_chars(x))).sum()), n)
+        st = v.map(suffix_style)
+        rec = int(st.isin(["long", "short"]).sum())
+        out[f"{f}_n_recognized"] = rec
+        out[f"{f}_pct_long"] = _p(int((st == "long").sum()), rec)
+        out[f"{f}_pct_short"] = _p(int((st == "short").sum()), rec)
+        out[f"{f}_pct_no_suffix"] = _p(int((st == "none").sum()), n)
+        cs = v[low].map(case_style)
+        for c in ("lower", "title", "other"):
+            out[f"{f}_case_{c}"] = _p(int((cs == c).sum()), len(cs))
+        if f"{f}_class" in df.columns:
+            cl = df[f"{f}_class"][~ph.to_numpy()]
+            for c in MATCH_CLASSES:
+                out[f"{f}_pct_{c}"] = _p(int((cl == c).sum()), n)
+    return out
+
+
 def string_features(df: pd.DataFrame, label: str) -> dict:
     on = df["on_street_name"].fillna("").astype(str)
     cross = df["cross_street_name"].fillna("").astype(str)
@@ -531,6 +605,7 @@ def string_features(df: pd.DataFrame, label: str) -> dict:
     out = {"group": label, "n": len(df), "pct_lowercase": _p(int(lower.sum()), len(df)),
            "n_recognized_suffix": long_ + short, "pct_long_suffix": _p(long_, long_ + short),
            "pct_short_suffix": _p(short, long_ + short)}
+    out.update(field_features(df))
     if "on_score" in df.columns and df["on_score"].notna().any():
         sc = pd.to_numeric(df["on_score"], errors="coerce")
         cs = pd.to_numeric(df["cross_score"], errors="coerce")

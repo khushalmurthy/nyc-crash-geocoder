@@ -1,0 +1,21 @@
+group,category,rule_rows_all,rule_share_pct,sample_rows,sample_hand_rows,extrapolated_rows,extrapolated_low,extrapolated_high
+no_intersection,highway service road / parallel roadway,2738,34.1,30,0,2407,1757,3176
+no_intersection,ramp / exit / collector-distributor,54,0.7,0,0,0,0,297
+no_intersection,wrong or swapped name at source,942,11.7,8,0,642,330,1203
+no_intersection,same name in several places,0,0.0,0,0,0,0,297
+no_intersection,renamed / removed street,0,0.0,0,0,0,0,297
+no_intersection,"data error (cross = on, placeholder)",0,0.0,0,0,0,0,297
+no_intersection,street ends short of its cross street,4289,53.5,52,0,4172,3395,4937
+no_intersection,meets twice a few hundred metres apart,0,0.0,0,0,0,0,297
+no_intersection,wrong official name chosen by the matcher,0,0.0,10,10,802,443,1399
+no_intersection,other,0,0.0,0,0,0,0,297
+multi_location,highway service road / parallel roadway,1553,21.7,26,0,1857,1315,2527
+multi_location,ramp / exit / collector-distributor,36,0.5,0,0,0,0,264
+multi_location,wrong or swapped name at source,0,0.0,0,0,0,0,264
+multi_location,same name in several places,479,6.7,9,0,643,343,1159
+multi_location,renamed / removed street,0,0.0,0,0,0,0,264
+multi_location,"data error (cross = on, placeholder)",0,0.0,0,0,0,0,264
+multi_location,street ends short of its cross street,0,0.0,0,0,0,0,264
+multi_location,meets twice a few hundred metres apart,5076,71.1,65,0,4644,3947,5261
+multi_location,wrong official name chosen by the matcher,0,0.0,0,0,0,0,264
+multi_location,other,0,0.0,0,0,0,0,264

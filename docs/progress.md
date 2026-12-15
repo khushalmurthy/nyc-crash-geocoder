@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2026-12-14. Covers phase 1 (ingest + audit) and phase 2 (rule-based geocoding baseline).
+Last updated: 2026-12-15. Covers phase 1 (ingest + audit), phase 2 (rule-based geocoding baseline) and phase 3 (investigation).
 This file did not exist before the end of phase 2. Earlier planning relied on CLAUDE.md and `reports/audit.md`.
 
 ## Status
@@ -8,10 +8,10 @@ This file did not exist before the end of phase 2. Earlier planning relied on CL
 | Phase | Scope | Branch | State |
 |---|---|---|---|
 | 1 | Ingest crashes and street centerline; missing-coordinate audit | `phase1-ingest-audit` | Merged into `main` (PR #1, 2026-12-14) |
-| 2 | Normalize street names, fuzzy candidates, intersection resolution, held-out evaluation | `phase2-rule-baseline` | PR open into `main` |
-| 3 | DeBERTa-v3-small reranker | - | Not started; see open questions |
+| 2 | Normalize street names, fuzzy candidates, intersection resolution, held-out evaluation | `phase2-rule-baseline` | Merged into `main` (PR #2, 2026-12-14) |
+| 3 | Investigation: failure diagnosis, stress test, impact analysis | `phase3-investigation` | Done; see `reports/phase3_report.md`. No model built |
 
-Tests: 284 passed, 2 skipped (network tests) at the end of phase 2.
+Tests: 284 passed, 2 skipped (network tests) at the end of phase 2; 330 passed, 2 skipped at the end of phase 3.
 
 ## Phase 1: ingest and audit
 
@@ -148,3 +148,26 @@ In total 125,355 of 146,077 rows (85.8%) got a point. The missing borough itself
    - The larger losses (questions 1 and 2) are geometric, not about choosing a name.
    - A reranker could only be measured on invalid rows with a hand-labeled sample, because held-out rows leave almost no room.
    - Decision needed: keep phase 3 as planned in CLAUDE.md, or redirect it to questions 1 and 2 and to the impact analysis.
+
+## Phase 3: investigation (2026-12-15)
+
+Commands: `make diagnose`, `make stress`, `make impact`. Reports: `reports/phase3_diagnosis.md`, `reports/stress_test.md`, `reports/impact.md`, summary `reports/phase3_report.md`. Only dev and era_dev were used.
+
+- **Open questions 1 and 2 answered.** Most never-meet rows are streets that end short of each other (about 53%) or highway service roads (about 30%). Most multi-location rows are pairs that meet twice a few hundred metres apart (about 65%). Only 312 street pairs cause all multi-location rows.
+- **Open question 3: the registered rule says BUILD, the report recommends not yet.**
+  - The rule (commit `25bb17d`) is met at the `measured` level: a 3.65-point drop and 3.66 points of oracle headroom, pooled.
+  - However, 3.55 of the 3.65 points come from missing suffixes in the 2025 slice, which rests on 602 invalid rows. The era_dev drop is 0.08 points.
+  - Weighted by where invalid rows are, the drop is about 0.11 points.
+  - The recommended next step is a geometry-aware suffix fallback, followed by a rerun of the stress test. The owner decides.
+- **Impact:** recovered rows add 8,425 pedestrian or cyclist injury crashes (+4.4%). The top-25 lists change only at the margin (all-years overlap 24, Kendall tau-b 0.908; 2012-2016 unchanged).
+- **Corrupter change.** The corrupter was changed once after the first run (location-valid nicknames only), recorded in `04516d1`. Both runs give BUILD.
+
+- **Decision (owner, 2026-12-15):** the BUILD outcome is overridden openly. See the "Deviation" section of `docs/phase3_decision_rule.md`. DeBERTa is not built now.
+
+### Next phase and open questions after phase 3
+
+1. Next phase: a geometry-aware suffix fallback.
+   - Before any rerun, commit a new decision rule weighted by where invalid rows are.
+   - Add a 2017-2024 tuning slice carved from `train_pool`, permanently excluded from any future training.
+2. Which of the rule-based fixes in `reports/phase3_report.md` section 5 to test first, on dev and era_dev only.
+3. Invalid rows from 2017-2024 are covered by neither stress slice. The new tuning slice (item 1) addresses this.

@@ -1,0 +1,3 @@
+group,rows,"highway keyword in raw strings, %","highway keyword in matched names, %","involves a LION-alternate-only name, %","involves a LION-primary-only name (no alternate), %","involves only CSCL names, %","either string matched by fuzzy step, %","lowercase raw string, %"
+no_intersection,8023,30.2,25.6,25.5,1.9,72.6,7.3,6.6
+multi_location,7144,22.2,19.8,6.1,2.0,91.9,0.5,0.9

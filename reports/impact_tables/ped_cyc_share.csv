@@ -1,0 +1,5 @@
+group,crashes,ped_cyc_injury_crashes,share_pct
+valid coordinates,2062965,190834,9.25047201479424
+"invalid, any street fields",249624,13751,5.5086850623337495
+invalid with on+cross,146077,9596,6.569138194240024
+recovered (resolved),125355,8425,6.720912608192733

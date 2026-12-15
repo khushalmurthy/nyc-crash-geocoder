@@ -1,0 +1,36 @@
+group,category,how,collision_id,year,on_street_name,cross_street_name,on_match,cross_match,closest_m,gap_min_m,n_clusters_cl,hand_note
+multi_location,highway service road / parallel roadway,rule,11473944ec59a4942eb779cafd24aea4,2013,LITTLENECK PARKWAY,GRAND CENTRAL PARKWAY,LITTLENECK PKWY,GRAND CENTRAL PKWY,,257.5545140345572,2.0,
+multi_location,highway service road / parallel roadway,rule,17b6acbc94f3d673db332437f649e19f,2013,UNION TURNPIKE,GRAND CENTRAL PARKWAY,UNION TPKE,GRAND CENTRAL PKWY,,180.5785472955961,4.0,
+multi_location,highway service road / parallel roadway,rule,19f78d574e531864866edcb3099cfb00,2024,BROOKLYN QUEENS EXPRESSWAY,30 AVENUE,BROOKLYN QUEENS EXPY,30 AVE,,242.3421631173037,2.0,
+multi_location,highway service road / parallel roadway,rule,1c44db0774f39b4a0193a097a714a28f,2015,30 AVENUE,BROOKLYN QUEENS EXPRESSWAY,30 AVE,BROOKLYN QUEENS EXPY,,242.3421631173037,2.0,
+multi_location,highway service road / parallel roadway,rule,1cd97b8d4b3178d6070290a99da77293,2024,CROSS BRONX EXPRESSWAY,BRUCKNER BOULEVARD,CROSS BRONX EXPY,BRUCKNER BLVD,,207.67489469087775,4.0,
+no_intersection,ramp / exit / collector-distributor,population (rule),009265b8352dc53c8914d8291a9d20c0,2016,EAST 38 STREET,QUEENS MIDTOWN TUNNEL ENTRANCE,E 38 ST,QUEENS MIDTOWN TUNL ENTRANCE,77.97236872966234,,,
+multi_location,ramp / exit / collector-distributor,population (rule),029c772a5724e3208c3192f6ed8c663d,2024,EAST 37 STREET,QUEENS MIDTOWN TUNNEL EXIT,E 37 ST,QUEENS MIDTOWN TUNL EXIT,,297.46858919885875,2.0,
+multi_location,ramp / exit / collector-distributor,population (rule),03400276a81ab2a33f461f8887d23b3f,2014,QUEENS MIDTOWN TUNNEL EXIT,EAST 37 STREET,QUEENS MIDTOWN TUNL EXIT,E 37 ST,,297.46858919885875,2.0,
+no_intersection,ramp / exit / collector-distributor,population (rule),05349e8cac81b5d8a10a66c1bd40fe05,2016,EAST 34 STREET,QUEENS MIDTOWN TUNNEL ENTRANCE,E 34 ST,QUEENS MIDTOWN TUNL ENTRANCE,164.81075148133945,,,
+no_intersection,ramp / exit / collector-distributor,population (rule),0880295547ce5b54fa5a687083f072af,2014,FDR DRIVE ENTRANCE SB,EAST 14 STREET,FDR DR ENTRANCE SB,E 14 ST,8810.43016297896,,,
+no_intersection,wrong or swapped name at source,rule,056c07557630313d31d78a868d2d70ad,2015,KINGSBRIDGE TERRACE,SUMMIT AVENUE,KINGSBRIDGE TER,SUMMIT AVE,4188.364247113645,,,
+no_intersection,wrong or swapped name at source,rule,22e27133b86b61463148ffb63200c94b,2024,EAST 140 STREET,HARLEM RIVER DRIVE,E 140 ST,HARLEM RIVER DR,300.3290257371179,,,
+no_intersection,wrong or swapped name at source,rule,5d03cc698260e088974db861568f5939,2015,59 STREET,CRESCENT STREET,59 ST,CRESCENT ST,1735.8021165223313,,,
+no_intersection,wrong or swapped name at source,rule,73a48cabc720050e5842583d5f7f8826,2016,RIVERDALE AVENUE,VERMONT AVENUE,RIVERDALE AVE,VERMONT AVE,1958.2223910214632,,,
+no_intersection,wrong or swapped name at source,rule,bedaa6a44d52f8b47ae89a13a5d8925e,2016,PROSPECT AVENUE,CHERRY AVENUE,PROSPECT AVE,CHERRY AVE,5396.365763927359,,,
+multi_location,same name in several places,rule,1d6014a9e30141406d38532de1cd8335,2013,VETERANS ROAD EAST,BLOOMINGDALE ROAD,VETERANS RD E,BLOOMINGDALE RD,,2151.605684319772,2.0,
+multi_location,same name in several places,rule,304778dcd51371498fc6466ad793f0c2,2019,arthurkill road,veterans road west,ARTHUR KILL RD,VETERANS RD W,,4147.956129396249,2.0,
+multi_location,same name in several places,rule,461bea0da4d1972cdad989429be4b927,2013,68 ROAD,YELLOWSTONE BOULEVARD,68 RD,YELLOWSTONE BLVD,,1460.0735278827779,2.0,
+multi_location,same name in several places,rule,49cb90bf193519a32a2fea94cff7bfe6,2023,3 AVENUE,WASHINGTON AVENUE,3 AVE,WASHINGTON AVE,,4343.743457536855,2.0,
+multi_location,same name in several places,rule,a00593753bc9ddf8f479895662a920f1,2015,51 AVENUE,CORONA AVENUE,51 AVE,CORONA AVE,,2052.8847387210453,2.0,
+no_intersection,street ends short of its cross street,rule,065d8758b2459796884c00a19c675556,2019,FLATBUSH AVENUE EXTENSION,states street,FLATBUSH AVE EXTENSION,STATE ST,265.71106579410565,,,
+no_intersection,street ends short of its cross street,rule,09304c9949c7df26f3d07a87a43d9d23,2015,RICHMOND HILL ROAD,COUNTRY DRIVE SOUTH,RICHMOND HILL RD,COUNTRY DR S,39.83428488312192,,,
+no_intersection,street ends short of its cross street,rule,208bfab3b3022fa4a958abe98ba8c93a,2013,SHORE ROAD,PARK DRIVE,SHORE RD,PARK DR,530.2899307784611,,,
+no_intersection,street ends short of its cross street,rule,23f1e26138f232c15aa4308ba3707abe,2015,BROADWAY,WEST 119 STREET,BROADWAY,W 119 ST,86.78150298613468,,,
+no_intersection,street ends short of its cross street,rule,2946bd34abfc5eaad0a29730de00e2bc,2017,CENTER BOULEVARD,46 ROAD,CENTER BLVD,46 RD,100.6658644702889,,,
+multi_location,meets twice a few hundred metres apart,rule,009755d5f75cc2188fe370ebec4edad6,2014,BROOKVILLE BOULEVARD,ROCKAWAY BOULEVARD,BROOKVILLE BLVD,ROCKAWAY BLVD,,353.9308300595286,2.0,
+multi_location,meets twice a few hundred metres apart,rule,0369a791fb39cfa41ce8a6eb00cf8771,2013,WEST 158 STREET,RIVERSIDE DRIVE,W 158 ST,RIVERSIDE DR,,285.4463231666806,2.0,
+multi_location,meets twice a few hundred metres apart,rule,0485c477fe8f1df4c8b752197f3e2f5d,2015,FLATBUSH AVENUE,GRAND ARMY PLAZA,FLATBUSH AVE,GRAND ARMY PLZ,,313.1613095859657,2.0,
+multi_location,meets twice a few hundred metres apart,rule,053cf61d13e3cfd059c3928a267467e8,2015,RICHMOND AVENUE,DRAPER PLACE,RICHMOND AVE,DRAPER PL,,284.0948216168353,2.0,
+multi_location,meets twice a few hundred metres apart,rule,0838b88f6d89f9646897f7a88a031c5e,2015,65 STREET,3 AVENUE,65 ST,3 AVE,,239.79056634769069,2.0,
+no_intersection,wrong official name chosen by the matcher,hand,0ee80cd6ac7202448c49bce3aca98715,2017,VANCORTLANDT PARK,SEDGWICK AVE,VAN CORTLANDT PARK PATH,SEDGWICK AVE,2409.7436415810525,,,"VANCORTLANDT PARK matched VAN CORTLANDT PARK PATH, a park path"
+no_intersection,wrong official name chosen by the matcher,hand,338667b96bb05ebb95d5f913f04ad916,2019,EAST FORDHAM ROAD,FORDHAM PLAZA,E FORDHAM RD,FORDHAM PL,1817.0217466330766,,,"FORDHAM PLAZA matched FORDHAM PL, a different street"
+no_intersection,wrong official name chosen by the matcher,hand,35212465486c98096f751feb5739c714,2016,FORDHAM PLAZA,3 AVENUE,FORDHAM PL,3 AVE,2049.5448327112404,,,"FORDHAM PLAZA matched FORDHAM PL, a different street"
+no_intersection,wrong official name chosen by the matcher,hand,44e9e4bb6bcc600797fdd707a66db96e,2023,BRIGHTON 3 STREET,BRIDGEWATER COURT,BRIGHTON 3 ST,BRIDGEWATER ST,16177.8553139424,,,"BRIDGEWATER COURT matched BRIDGEWATER ST (fuzzy, different street type)"
+no_intersection,wrong official name chosen by the matcher,hand,72ab9dc88b68706e866f37d9baad5038,2021,UNIVERSITY HEIGHTS BRIDGE,HARLEM RIVER,UNIVERSITY HEIGHTS BRG,HARLEM RIVER DR,726.9192115928952,,,cross string HARLEM RIVER is cut off; matched HARLEM RIVER DR

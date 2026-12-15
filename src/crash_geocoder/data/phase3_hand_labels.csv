@@ -1,0 +1,11 @@
+collision_id,category,note
+a4d0e86ce38c4c8ea74754d554de2549,wrong official name chosen by the matcher,B Q E SERVICE ROAD EAST was matched to the bare name E SERVICE RD (BQE not recognized)
+9d0303cd4c798140cef04a006ea41b40,wrong official name chosen by the matcher,B Q E SERVICE ROAD EAST was matched to the bare name E SERVICE RD (BQE not recognized)
+72ab9dc88b68706e866f37d9baad5038,wrong official name chosen by the matcher,cross string HARLEM RIVER is cut off; matched HARLEM RIVER DR
+9a3a8c1a0f3cb662e93bdb59132d5047,wrong official name chosen by the matcher,"VANCORTLANDT PARK WEST matched VANCORTLANDT AVE W, a different street"
+f5c850a32e362d7edda3ddfe34c0a774,wrong official name chosen by the matcher,raw string has no EXIT; matcher chose HENRY HUDSON PKWY EXIT NB
+338667b96bb05ebb95d5f913f04ad916,wrong official name chosen by the matcher,"FORDHAM PLAZA matched FORDHAM PL, a different street"
+35212465486c98096f751feb5739c714,wrong official name chosen by the matcher,"FORDHAM PLAZA matched FORDHAM PL, a different street"
+44e9e4bb6bcc600797fdd707a66db96e,wrong official name chosen by the matcher,"BRIDGEWATER COURT matched BRIDGEWATER ST (fuzzy, different street type)"
+0ee80cd6ac7202448c49bce3aca98715,wrong official name chosen by the matcher,"VANCORTLANDT PARK matched VAN CORTLANDT PARK PATH, a park path"
+c660b4882a44b5597baf903ecb517259,wrong official name chosen by the matcher,"broadway avenue matched BRADY AVE (fuzzy), probably BROADWAY"
