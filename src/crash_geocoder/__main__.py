@@ -26,6 +26,19 @@ def main(argv: list[str] | None = None) -> int:
     ev.add_argument("--final", action="store_true",
                     help="test + era_test + invalid-row pass; writes reports/recovery_eval.md")
     ev.add_argument("--force", action="store_true", help="allow a repeat of --final")
+    # --- phase 3 diagnose (step 1) ---
+    sub.add_parser("diagnose", help="Phase 3: categorize never-meet and multi-location failures")
+    # --- end phase 3 diagnose ---
+    # --- phase 3 stress (step 2) ---
+    st = sub.add_parser("stress", help="Phase 3: corrupt dev strings toward invalid-row messiness")
+    st.add_argument("--stage", choices=("measure", "run", "report"), required=True)
+    st.add_argument("--splits", default=",".join(config.TUNING_SPLITS),
+                    help="tuning splits only; test splits are refused")
+    st.add_argument("--out", type=Path, default=None, help="output directory for run tables")
+    # --- end phase 3 stress ---
+    # --- phase 3 impact (step 3) ---
+    sub.add_parser("impact", help="Phase 3: top-25 ped/cyclist locations before vs after recovery")
+    # --- end phase 3 impact ---
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)  # request URLs only; keep logs quiet
@@ -70,6 +83,31 @@ def main(argv: list[str] | None = None) -> int:
             print(f"evaluate: {e}", file=sys.stderr)
             return 2
         return 0
+    # --- phase 3 diagnose (step 1) ---
+    if args.command == "diagnose":
+        from crash_geocoder import diagnose
+
+        diagnose.run_diagnose()
+        return 0
+    # --- end phase 3 diagnose ---
+    # --- phase 3 stress (step 2) ---
+    if args.command == "stress":
+        from crash_geocoder import stress
+
+        try:
+            stress.run_stress(args.stage, [x for x in args.splits.split(",") if x], args.out)
+        except ValueError as e:
+            print(f"stress: {e}", file=sys.stderr)
+            return 2
+        return 0
+    # --- end phase 3 stress ---
+    # --- phase 3 impact (step 3) ---
+    if args.command == "impact":
+        from crash_geocoder import impact
+
+        impact.run_impact()
+        return 0
+    # --- end phase 3 impact ---
     print(f"{args.command}: not implemented yet", file=sys.stderr)
     return 1
 

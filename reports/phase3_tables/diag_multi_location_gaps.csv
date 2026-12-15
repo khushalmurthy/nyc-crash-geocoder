@@ -1,0 +1,10 @@
+measure,rows,share_pct
+rows,7144,100.0
+2 clusters,6215,87.0
+3 clusters,469,6.6
+4 or more clusters,460,6.4
+nearest-cluster gap 150-200 m,1691,23.7
+nearest-cluster gap under 300 m,2917,40.8
+nearest-cluster gap 300 m-1 km,3629,50.8
+nearest-cluster gap over 1 km,598,8.4
+median nearest-cluster gap (m),313,

@@ -1,0 +1,31 @@
+group,rank,pair,rows,share_pct,cumulative_pct
+no_intersection,1,E 57 ST x QUEENSBORO BRG,161,2.0,2.0
+no_intersection,2,BRONX RIVER PKWY x E FORDHAM RD,124,1.5,3.6
+no_intersection,3,EASTERN PKWY x FLATBUSH AVE,108,1.3,4.9
+no_intersection,4,MC GUINNESS BLVD S x MEEKER AVE,104,1.3,6.2
+no_intersection,5,CROSS BRONX EXPY x NOBLE AVE,97,1.2,7.4
+no_intersection,6,8 AVE x W 110 ST,81,1.0,8.4
+no_intersection,7,12 AVE x W 38 ST,76,0.9,9.4
+no_intersection,8,PARK DR x SHORE RD,74,0.9,10.3
+no_intersection,9,RIVERSIDE DR x W 168 ST,66,0.8,11.1
+no_intersection,10,BOSTON RD x E FORDHAM RD,66,0.8,11.9
+no_intersection,11,NORTHERN BLVD x QUEENS PLZ N,62,0.8,12.7
+no_intersection,12,CENTRAL PARK W x W 110 ST,61,0.8,13.5
+no_intersection,13,DYER AVE x W 31 ST,61,0.8,14.2
+no_intersection,14,BRONX RIVER PKWY x MOSHOLU PKWY,60,0.7,15.0
+no_intersection,15,232 ST x NORTHERN BLVD,58,0.7,15.7
+multi_location,1,FLATBUSH AVE x GRAND ARMY PLZ,1010,14.1,14.1
+multi_location,2,BROOKVILLE BLVD x ROCKAWAY BLVD,991,13.9,28.0
+multi_location,3,3 AVE x HAMILTON AVE,418,5.9,33.9
+multi_location,4,LINDEN BLVD x S CONDUIT AVE,352,4.9,38.8
+multi_location,5,GRAND CENTRAL PKWY x UNION TPKE,224,3.1,41.9
+multi_location,6,GRAND CENTRAL PKWY x LITTLE NECK PKWY,189,2.6,44.6
+multi_location,7,DRAPER PL x RICHMOND AVE,185,2.6,47.2
+multi_location,8,FOSTER AVE x KINGS HWY,157,2.2,49.4
+multi_location,9,FOREST PARK DR x MYRTLE AVE,133,1.9,51.2
+multi_location,10,HYLAN BLVD x STEUBEN ST,124,1.7,53.0
+multi_location,11,3 AVE x 65 ST,106,1.5,54.4
+multi_location,12,RIVERSIDE DR x W 158 ST,100,1.4,55.8
+multi_location,13,ALAMEDA AVE x NORTHERN BLVD,96,1.3,57.2
+multi_location,14,CROSS BAY BLVD x N CHANNEL BRG,81,1.1,58.3
+multi_location,15,BEACH CHANNEL DR x ROCKAWAY FREEWAY,77,1.1,59.4

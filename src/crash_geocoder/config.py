@@ -97,3 +97,26 @@ def get_app_token() -> str | None:
     """Load .env and return SOCRATA_APP_TOKEN, or None if unset. Never log the value."""
     load_dotenv(REPO_ROOT / ".env")
     return os.environ.get("SOCRATA_APP_TOKEN")
+
+
+# ---------------------------------------------------------------- phase 3 diagnosis (step 1)
+DIAGNOSE_SAMPLE_SEED = 20261215   # fixed seed for the categorized sample
+DIAGNOSE_SAMPLE_N = 100           # rows sampled per failure group
+DIAGNOSE_APPROACH_BUCKETS_M = (30, 100, 300, 1000)   # no_intersection closest approach (m), then >1 km
+DIAGNOSE_GAP_SHORT_M = 300        # multi_location: nearest-cluster gap below this = close pair
+DIAGNOSE_GAP_LONG_M = 1000        # ... above this = same name in several places
+DIAGNOSE_MIDPOINT_MAX_M = 400     # what-if: 2 clusters within this gap could share a midpoint
+DIAGNOSE_DIR = INTERIM_DIR / "phase3" / "diagnosis"
+
+
+# ---------------------------------------------------------------- phase 3 stress test (step 2, evaluator)
+STRESS_SEED = 20261216            # seeds every corruption stream and the hand-label sample
+STRESS_DROP_POINTS = 2.0          # decision rule: placement must drop by more than this (points)
+STRESS_HEADROOM_POINTS = 1.0      # decision rule: oracle headroom must be at least this (points)
+
+
+# ---------------------------------------------------------------- phase 3 impact analysis (step 3, evaluator)
+IMPACT_SNAP_M = 30.0              # a point within this many metres of an intersection node is keyed to it
+TOP_N = 25                        # size of the "most dangerous locations" list
+IMPACT_WINDOWS = ((None, None), (2012, 2016))   # (first year, last year); None = all years
+IMPACT_DIR = INTERIM_DIR / "phase3" / "impact"

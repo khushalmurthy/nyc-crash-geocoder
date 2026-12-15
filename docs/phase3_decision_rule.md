@@ -168,3 +168,20 @@ changes to how the strings are produced, and three additions that explain the re
 3. Added, report-only, not part of the rule: a one-feature-at-a-time ablation, a table of why
    rows fail, a counterfactual in which a suffix is added when exactly one short suffix gives an
    official name, and a Wilson interval for the 2025 missing-suffix rate.
+
+## Deviation (2026-12-15): BUILD outcome overridden
+
+The registered rule, applied mechanically, says **BUILD DeBERTa**. At the `measured` level, with dev and era_dev pooled, placement drops 3.65 points (threshold: more than 2.0) and oracle headroom is 3.66 points (threshold: at least 1.0). The match check passed.
+
+**We are not building DeBERTa now.** This is a deliberate, owner-approved deviation from the registered rule, for two reasons:
+
+a. **The drop is a geometry problem, not a text problem.** 3.55 of the 3.65 points come from missing street suffixes (`W 46` for `W 46 ST`). In these rows the true name is often in the top 5 candidates but scores below the acceptance cutoff. When several suffixes are possible (`SMITH ST` or `SMITH AVE`), a text-only cross-encoder has nothing in the string to choose by; only the street geometry can decide. In an evaluation-only counterfactual, adding a suffix when exactly one fits recovered 1.25 of the 3.55 points without any model.
+
+b. **The pooled figure overweights the 2025 slice.** Pooling weights each split by its number of held-out rows: dev (2025) has 50,274 and era_dev (2012-2016) has 13,124. Real invalid rows are the reverse: 602 from 2025 and 98,314 from 2012-2016.
+   - Per split at `measured`, the drop is 4.58 points on dev and 0.08 on era_dev. Oracle headroom is 4.47 and 0.57 points.
+   - Weighted by invalid-row counts instead, the drop is about 0.11 points and the headroom about 0.59 points. Both are below the thresholds.
+   - This weighting was not registered in advance. It is recorded here as the reason for the deviation, not as a re-scoring of the rule.
+
+**Corrupter change.** The corrupter was changed once, after the first corrupted run (Amendment 1). Nicknames had been drawn from LION alternate names that do not exist at the crash location; they now come only from alternates within 40 m of the true point. The first run gave a drop of 7.09 points and headroom of 3.67; the corrected run gave 3.65 and 3.66. Both runs said BUILD, so the change did not affect the outcome. The deviation above does not rely on it.
+
+**What happens next.** The next phase builds a geometry-aware suffix fallback. Before any rerun, it will commit a new decision rule that weights results by where invalid rows are. It will also add a 2017-2024 tuning slice, carved from `train_pool` and permanently excluded from any future training. DeBERTa is reconsidered only if that rule is met after the fallback is in place.

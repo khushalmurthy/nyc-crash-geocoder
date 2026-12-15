@@ -1,0 +1,22 @@
+group,rule,category,rows
+no_intersection,"R-parent: service road -> parent roadway, then intersect",highway service road / parallel roadway,358
+no_intersection,"R-parent: service road -> parent roadway, then intersect",ramp / exit / collector-distributor,9
+no_intersection,R-near100: accept closest approach <= 100 m as a low-confidence point,highway service road / parallel roadway,665
+no_intersection,R-near100: accept closest approach <= 100 m as a low-confidence point,ramp / exit / collector-distributor,8
+no_intersection,R-near100: accept closest approach <= 100 m as a low-confidence point,street ends short of its cross street,1607
+no_intersection,R-near300: accept closest approach 100-300 m as a low-confidence point,highway service road / parallel roadway,853
+no_intersection,R-near300: accept closest approach 100-300 m as a low-confidence point,ramp / exit / collector-distributor,22
+no_intersection,R-near300: accept closest approach 100-300 m as a low-confidence point,wrong or swapped name at source,6
+no_intersection,R-near300: accept closest approach 100-300 m as a low-confidence point,street ends short of its cross street,1502
+no_intersection,(no rule found),highway service road / parallel roadway,862
+no_intersection,(no rule found),ramp / exit / collector-distributor,15
+no_intersection,(no rule found),wrong or swapped name at source,936
+no_intersection,(no rule found),street ends short of its cross street,1180
+multi_location,"R-parent: service road -> parent roadway, then intersect",highway service road / parallel roadway,3
+multi_location,"R-midpoint: two clusters within 400 m -> midpoint, low confidence",highway service road / parallel roadway,538
+multi_location,"R-midpoint: two clusters within 400 m -> midpoint, low confidence",ramp / exit / collector-distributor,32
+multi_location,"R-midpoint: two clusters within 400 m -> midpoint, low confidence",meets twice a few hundred metres apart,3944
+multi_location,(no rule found),highway service road / parallel roadway,1012
+multi_location,(no rule found),ramp / exit / collector-distributor,4
+multi_location,(no rule found),same name in several places,479
+multi_location,(no rule found),meets twice a few hundred metres apart,1132
